@@ -1,0 +1,20 @@
+{% comment %}
+Caixinha de uma justificativa na aba Justificativas (como as matrizes de EPI):
+clicar abre a tabela. Recebe `justificativa`, anotada em `justificativas_view`.
+{% endcomment %}
+{% load rh_icons %}
+<a href="{% url 'folha:justificativa' justificativa.id %}" class="item-card matriz-card">
+    <div class="matriz-card__topo">
+        <span class="item-card__titulo">{{ justificativa.nome }}</span>
+        <span class="badge-status badge-status--{% if justificativa.abona %}inativo{% else %}rejeitado{% endif %}">{{ justificativa.get_tipo_display }}</span>
+    </div>
+    <div class="item-card__subtitulo">
+        {% if justificativa.total_periodos %}
+        {{ justificativa.total_pessoas }} pessoa(s){% if justificativa.em_vigor %} · {{ justificativa.em_vigor }} em vigor hoje{% endif %}
+        <br>{{ justificativa.primeiro_dia|date:'d/m/Y' }} a {{ justificativa.ultimo_dia|date:'d/m/Y' }}
+        {% else %}
+        Ninguém ainda
+        {% endif %}
+    </div>
+    <span class="matriz-card__acao">{% icon 'pen' %} Abrir</span>
+</a>

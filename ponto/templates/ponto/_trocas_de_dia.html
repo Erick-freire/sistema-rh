@@ -53,7 +53,8 @@ pago pelas horas de outro dia; o model é `TrocaDeDia`) e o formulário para lan
         <button type="submit" class="btn-outline btn-sm" style="margin-top: 10px;">Salvar compensação</button>
     </form>
     <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">
-        Vale para falta do dia inteiro ou atraso/saída antecipada. O dia não conta como Dia falta, não desconta o DSR
+        Vale para falta do dia inteiro ou atraso/saída antecipada. O dia combinado tem que ser no mesmo mês da falta
+        (antes ou depois dela): faltar em 30/11 e compensar em 02/12, por exemplo, não é aceito. O dia não conta como Dia falta, não desconta o DSR
         e não tira a assiduidade. As horas que faltaram são pagas só pelas horas extras do dia combinado, que deixam de
         ser pagas como extra; o que não for coberto é descontado em horas (sem usar as outras extras do mês).
         Sem lançar nada, atrasos já são abatidos por qualquer hora extra do mesmo mês.

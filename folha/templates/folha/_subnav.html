@@ -5,5 +5,8 @@
     <a href="{% url 'folha:premios' %}" class="tabs__link{% if nome == 'premios' or nome == 'editar_regra' or nome == 'regra_programa' or nome == 'regra_safra' %} is-ativo{% endif %}">Regras de prêmios</a>
     {% endif %}
     <a href="{% url 'folha:vale_alimentacao' %}" class="tabs__link{% if nome == 'vale_alimentacao' or nome == 'vale_alimentacao_do_mes' %} is-ativo{% endif %}">Vale alimentação</a>
+    {% if usuario_atual.eh_dp_ou_rh %}{# Afastamento, férias, licença, suspensão em massa: vale para a empresa toda. #}
+    <a href="{% url 'folha:justificativas' %}" class="tabs__link{% if nome == 'justificativas' or nome == 'justificativa' %} is-ativo{% endif %}">Justificativas</a>
+    {% endif %}
 </div>
 {% endwith %}

@@ -1,4 +1,6 @@
 from django.urls import path
+from django.views.generic import RedirectView
+
 from . import views
 from . import pwa_views
 from . import epi_views
@@ -77,9 +79,12 @@ urlpatterns = [
     path('epi/trocas/<int:solicitacao_id>/foto/', epi_views.ver_foto_troca_epi_view, name='ver_foto_troca_epi'),
     path('meus-epis/', epi_views.meus_epis_view, name='meus_epis'),
     path('meus-epis/<int:item_id>/solicitar-troca/', epi_views.solicitar_troca_epi_view, name='solicitar_troca_epi'),
-    path('equipe/ocorrencias-epi/', epi_views.ocorrencias_equipe_view, name='ocorrencias_equipe'),
-    path('equipe/ocorrencias-epi/<int:ocorrencia_id>/aprovar/', epi_views.aprovar_advertencia_view, name='aprovar_advertencia_epi'),
-    path('equipe/ocorrencias-epi/<int:ocorrencia_id>/recusar/', epi_views.recusar_advertencia_view, name='recusar_advertencia_epi'),
+    # Menu "Advertências" do gestor: hoje só as de EPI; outros tipos entram como novas origens.
+    path('equipe/advertencias/', epi_views.advertencias_equipe_view, name='advertencias_equipe'),
+    path('equipe/advertencias/epi/<int:ocorrencia_id>/aprovar/', epi_views.aprovar_advertencia_view, name='aprovar_advertencia_epi'),
+    path('equipe/advertencias/epi/<int:ocorrencia_id>/recusar/', epi_views.recusar_advertencia_view, name='recusar_advertencia_epi'),
+    # Endereço antigo ("Ocorrências de EPI"): os pushes já enviados apontam para ele.
+    path('equipe/ocorrencias-epi/', RedirectView.as_view(pattern_name='advertencias_equipe')),
     path('epi/ocorrencias/<int:ocorrencia_id>/advertencia/<str:versao>/', epi_views.ver_advertencia_epi_view, name='ver_advertencia_epi'),
     path('epi/ocorrencias/<int:ocorrencia_id>/advertencia-assinada/', epi_views.reenviar_advertencia_assinada_view, name='reenviar_advertencia_assinada'),
     path('epi/ocorrencias/<int:ocorrencia_id>/validar-assinatura/', epi_views.aprovar_assinatura_advertencia_view, name='aprovar_assinatura_advertencia'),

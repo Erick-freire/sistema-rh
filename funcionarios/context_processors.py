@@ -94,8 +94,9 @@ def usuario_logado(request):
         contexto['badge_advertencias_assinadas_epi'] = OcorrenciaEPI.objects.filter(status_assinatura='em_validacao').count()
 
     if usuario.papel == 'gestor':
-        # Advertências de EPI da equipe esperando a aprovação do gestor.
-        contexto['badge_advertencias_epi'] = OcorrenciaEPI.objects.filter(
+        # Menu "Advertências": tudo que espera a aprovação do gestor. Hoje só
+        # as de EPI; outro tipo de advertência soma aqui.
+        contexto['badge_advertencias'] = OcorrenciaEPI.objects.filter(
             funcionario__in=usuario.equipe(), tipo='advertencia', status_advertencia='pendente_gestor',
         ).count()
 

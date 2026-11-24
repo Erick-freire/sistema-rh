@@ -457,6 +457,7 @@ def listar_calculo_view(request):
     valores = None
     jornada_vigente = None
     atestados = []
+    justificativas_do_periodo = []
     numeros_dos_pares = []
 
     filtro = request.GET.get('filtro') or 'funcionario'
@@ -469,6 +470,10 @@ def listar_calculo_view(request):
         atestados = funcionario.atestados.filter(data_inicio__lte=data_fim, data_fim__gte=data_inicio).select_related(
             'lancado_por__usuario__funcionario',
         )
+        # Afastamento, férias, licença, suspensão... lançados em massa na aba Justificativas do fechamento.
+        justificativas_do_periodo = funcionario.periodos_justificados.filter(
+            data_inicio__lte=data_fim, data_fim__gte=data_inicio,
+        ).select_related('justificativa').order_by('data_inicio')
         numeros_dos_pares = list(range(1, resultado['pares_no_periodo'] + 1))
         # Caixas de texto das batidas; depois de um "Salvar" com erro, voltam com o que foi digitado.
         digitados = request.session.pop(_chave_digitados(funcionario), {})
@@ -509,6 +514,7 @@ def listar_calculo_view(request):
         'jornada_vigente': jornada_vigente,
         'jornada_form': FuncionarioJornadaForm(),
         'atestados': atestados,
+        'justificativas_do_periodo': justificativas_do_periodo,
         'atestado_form': AtestadoForm(auto_id='atestado_%s'),  # a jornada também tem `data_inicio`
         'troca_form': TrocaDeDiaForm(auto_id='troca_%s'),
         'numeros_dos_pares': numeros_dos_pares,
@@ -658,8 +664,12 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
             'dia': resultado_dia,
             'situacao': texto,
             'cor': cor,
-            # Abono por atestado só faz sentido em dia de trabalho ainda não abonado.
-            'pode_abonar': bool(resultado_dia['segundos_esperados']) and not resultado_dia['atestado'],
+            # Abono por atestado só faz sentido em dia de trabalho ainda não abonado. No
+            # dia da suspensão (justificativa que não abona) o atestado não valeria.
+            'pode_abonar': (
+                bool(resultado_dia['segundos_esperados']) and not resultado_dia['atestado']
+                and not resultado_dia['justificativa']
+            ),
             'pode_trocar': bool(resultado_dia['segundos_esperados']) and not resultado_dia['troca'],
             'pode_alterar': funcionario.id in alteraveis,
             'celulas': edicao_espelho.celulas_do_dia(

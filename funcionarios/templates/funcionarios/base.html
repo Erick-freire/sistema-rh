@@ -95,10 +95,10 @@
                         {% if badge_ajustes_pendentes and not usuario_atual.eh_dp_ou_rh %}<span class="nav-badge">{{ badge_ajustes_pendentes }}</span>{% endif %}
                     </a>
                 </li>
-                <li class="{% if request.resolver_match.url_name == 'ocorrencias_equipe' %}active{% endif %}">
-                    <a href="{% url 'ocorrencias_equipe' %}">
-                        {% icon 'alert-triangle' %} Ocorrências de EPI
-                        {% if badge_advertencias_epi %}<span class="nav-badge">{{ badge_advertencias_epi }}</span>{% endif %}
+                <li class="{% if request.resolver_match.url_name == 'advertencias_equipe' %}active{% endif %}">
+                    <a href="{% url 'advertencias_equipe' %}">
+                        {% icon 'alert-triangle' %} Advertências
+                        {% if badge_advertencias %}<span class="nav-badge">{{ badge_advertencias }}</span>{% endif %}
                     </a>
                 </li>
                 {% endif %}

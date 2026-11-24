@@ -26,11 +26,13 @@ Regras (confirmadas com o usuário):
   compensação (hora extra não abate dia inteiro; as extras do período ficam
   inteiras), desconta o dia e o DSR da semana (segunda a domingo; várias
   faltas na mesma semana perdem um DSR só) e tira a assiduidade do período.
-  Atestado, férias, feriado e folga nunca são Dia Falta.
+  Atestado, férias, feriado e folga nunca são Dia Falta; nem as justificativas
+  lançadas em massa no fechamento (afastamento, férias, licença...), menos a
+  suspensão, que não é paga (ver `folha.models.Justificativa`).
 - Troca de dia (`TrocaDeDia`, lançada pelo gestor ou RH): a falta combinada
   não é Dia Falta (sem desconto do dia e do DSR, mantém a assiduidade); as
-  horas dela são pagas só pelas extras do dia combinado, e o que sobrar é
-  descontado em horas. Ver `_aplicar_trocas_de_dia`.
+  horas dela são pagas só pelas extras do dia combinado (sempre no mesmo mês
+  da falta), e o que sobrar é descontado em horas. Ver `_aplicar_trocas_de_dia`.
 - Hora noturna (decisão do DP em 30/10/2026, igual ao Secullum): esperado,
   normais, saldo, faltas, extras e as horas noturnas do dia são todos no
   relógio, sem a redução da hora de 52min30s. A redução só aparece no total do
@@ -96,6 +98,28 @@ def _dias_atestado(funcionario):
 
 def _dias_feriado(data_inicio, data_fim):
     return {feriado.data for feriado in Feriado.objects.filter(data__gte=data_inicio, data__lte=data_fim)}
+
+
+def _dias_justificados(funcionario, data_inicio, data_fim):
+    """
+    {dia: Justificativa} de `data_inicio` a `data_fim`: os períodos lançados em
+    massa na aba Justificativas do fechamento (`folha.models.PeriodoJustificado`,
+    relation reversa -- sem import). Os períodos de uma pessoa não se cruzam
+    (`PeriodoJustificado.clean`); se algum escapou, vale o que começou antes.
+    """
+    dias = {}
+    periodos = (
+        funcionario.periodos_justificados
+        .filter(data_inicio__lte=data_fim, data_fim__gte=data_inicio)
+        .select_related('justificativa')
+        .order_by('data_inicio', 'id')
+    )
+    for periodo in periodos:
+        dia = max(periodo.data_inicio, data_inicio)
+        while dia <= min(periodo.data_fim, data_fim):
+            dias.setdefault(dia, periodo.justificativa)
+            dia += timedelta(days=1)
+    return dias
 
 # date.isoweekday() (1=segunda...7=domingo) já bate exatamente com HorarioDia.dia_semana.
 
@@ -229,10 +253,18 @@ def _horarios_em_ordem(horario_dia):
     return [campo for campo in campos if campo]
 
 
-def _info_dos_dias(funcionario, data_inicio, data_fim, dias_ferias, dias_atestado, dias_feriado=frozenset()):
+def _info_dos_dias(
+    funcionario, data_inicio, data_fim, dias_ferias, dias_atestado, dias_feriado=frozenset(), dias_justificados=None,
+):
     """
     Para cada dia de `data_inicio` a `data_fim`: jornada vigente, HorarioDia efetivo
-    (None em folga, férias, atestado ou feriado) e as flags de férias/atestado/feriado.
+    (None em folga, férias, atestado, feriado ou justificativa que abona) e as
+    flags de férias/atestado/feriado/justificativa.
+
+    Justificativa (`dias_justificados`, ver `_dias_justificados`): vem depois das
+    férias aprovadas e antes do atestado. A que abona tira a jornada do dia, como
+    o atestado; a suspensão (`Justificativa.abona` falso) mantém a jornada, e o dia
+    sem batida continua Dia Falta -- só o rótulo muda.
 
     Feriado: se o dia está cadastrado como feriado, o horário tem `considerar_feriados`
     e a jornada NÃO é 12x36, o dia vira folga (esperado zero, sem falta); quem trabalha
@@ -242,11 +274,13 @@ def _info_dos_dias(funcionario, data_inicio, data_fim, dias_ferias, dias_atestad
     começa o seguinte.
     """
     info = {}
+    dias_justificados = dias_justificados or {}
     dia = data_inicio
     while dia <= data_fim:
         jornada = FuncionarioJornada.vigente_em(funcionario, dia)
         em_ferias = dia in dias_ferias
-        em_atestado = not em_ferias and dia in dias_atestado
+        justificativa = None if em_ferias else dias_justificados.get(dia)
+        em_atestado = not em_ferias and justificativa is None and dia in dias_atestado
 
         horario_dia, em_12x36 = None, False
         em_feriado = False
@@ -255,10 +289,11 @@ def _info_dos_dias(funcionario, data_inicio, data_fim, dias_ferias, dias_atestad
             em_feriado = (
                 dia in dias_feriado and not em_12x36 and bool(jornada.horario.considerar_feriados)
             )
-            # Em férias aprovadas, atestado ou feriado, o dia não tem jornada esperada --
-            # trata igual folga pro cálculo (0 esperado, sem desconto de falta),
-            # só troca o rótulo exibido (ver `situacao_do_dia`/templates).
-            if em_ferias or em_atestado or em_feriado:
+            # Em férias aprovadas, atestado, feriado ou justificativa que abona, o dia
+            # não tem jornada esperada -- trata igual folga pro cálculo (0 esperado,
+            # sem desconto de falta), só troca o rótulo exibido (ver
+            # `situacao_do_dia`/templates).
+            if em_ferias or em_atestado or em_feriado or (justificativa is not None and justificativa.abona):
                 horario_dia = None
 
         info[dia] = {
@@ -268,6 +303,7 @@ def _info_dos_dias(funcionario, data_inicio, data_fim, dias_ferias, dias_atestad
             'em_ferias': em_ferias,
             'em_atestado': em_atestado,
             'em_feriado': em_feriado,
+            'justificativa': justificativa,
         }
         dia += timedelta(days=1)
     return info
@@ -310,7 +346,7 @@ def _eventos_por_data(funcionario, data_inicio, data_fim, info=None):
         info = _info_dos_dias(
             funcionario, inicio_info, fim_info,
             _dias_ferias_aprovadas(funcionario), _dias_atestado(funcionario),
-            _dias_feriado(inicio_info, fim_info),
+            _dias_feriado(inicio_info, fim_info), _dias_justificados(funcionario, inicio_info, fim_info),
         )
     tz = timezone.get_current_timezone()
 
@@ -420,6 +456,7 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
     info = _info_dos_dias(
         funcionario, inicio_info, fim_info,
         dias_ferias, dias_atestado, _dias_feriado(inicio_info, fim_info),
+        _dias_justificados(funcionario, inicio_info, fim_info),
     )
     eventos_por_data = _eventos_por_data(funcionario, data_inicio, data_fim, info)
 
@@ -429,6 +466,8 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
         jornada = dados['jornada']
         em_ferias = dados['em_ferias']
         em_atestado = dados['em_atestado']
+        # A `folha.Justificativa` do dia (ou None): `.rotulo` é o texto do espelho.
+        justificativa = dados['justificativa']
         marcacoes, pares, segundos_trabalhados, marcacao_impar = _parear_eventos(eventos_por_data[dia_atual])
         noturnos_trabalhados = _segundos_noturnos_trabalhados(marcacoes)
 
@@ -444,6 +483,7 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
                 'segundos_noturnos': noturnos_trabalhados,
                 'marcacao_impar': marcacao_impar, 'taxa_extra': None, 'folga': False,
                 'ferias': em_ferias, 'atestado': em_atestado, 'feriado': False, 'dia_falta': False,
+                'justificativa': justificativa,
             })
             dia_atual += timedelta(days=1)
             continue
@@ -474,6 +514,7 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
             'ferias': em_ferias,
             'atestado': em_atestado,
             'feriado': dados['em_feriado'],
+            'justificativa': justificativa,
             'marcacoes': marcacoes,
             'pares': pares,
             'marcacao_impar': marcacao_impar,
@@ -515,10 +556,11 @@ def _aplicar_trocas_de_dia(funcionario, dias, data_inicio, data_fim):
     - Dia da falta: deixa de ser Dia Falta e sai da compensação comum.
     - Dia combinado: as horas usadas (`segundos_usados_em_troca`) deixam de ser extra.
     - O que sobrar (falta - compensado) é descontado em horas, sem compensar
-      com as outras extras, no período do ÚLTIMO dos dois dias. Assim, quando o
-      dia combinado cai no mês seguinte, o mês da falta não desconta nada e o
-      acerto (inclusive o desconto, se a pessoa não vier) sai no mês da
-      compensação -- nenhum mês desconta ou paga em dobro.
+      com as outras extras, no período do ÚLTIMO dos dois dias. Desde
+      24/11/2026 os dois dias são do mesmo mês (`TrocaDeDia.clean`), então isso
+      só separa um período parcial (ex.: espelho de 01 a 15) do resto do mês;
+      compensações lançadas antes, que ligam dois meses, acertam no mês do
+      último dia -- nenhum mês desconta ou paga em dobro.
     Os dias de fora do período são calculados à parte, só para essa conta.
     """
     no_periodo = Q(data_falta__gte=data_inicio, data_falta__lte=data_fim) | Q(
@@ -684,6 +726,11 @@ def situacao_do_dia(dia, hoje):
     """
     if dia['ferias']:
         return 'Férias', 'inativo', False
+    if dia.get('justificativa'):
+        # Lançada pelo RH na aba Justificativas: não é pendência de correção,
+        # nem na suspensão (que continua descontando como Dia Falta).
+        justificativa = dia['justificativa']
+        return justificativa.rotulo, 'inativo' if justificativa.abona else 'rejeitado', False
     if dia['atestado']:
         return 'Atestado', 'inativo', False
     if dia['sem_jornada']:

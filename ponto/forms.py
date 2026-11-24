@@ -234,9 +234,9 @@ class SolicitarAjusteForm(forms.ModelForm):
 
 class TrocaDeDiaForm(forms.ModelForm):
     """
-    Falta combinada com o gestor, a ser paga pelas horas de outro dia. Só dia
-    de trabalho (com horário previsto) pode ser o da falta, e um dia só tem uma
-    troca. `funcionario` vem da view.
+    Falta combinada com o gestor, a ser paga pelas horas de outro dia do mesmo
+    mês. Só dia de trabalho (com horário previsto) pode ser o da falta, e um dia
+    só tem uma troca. `funcionario` vem da view.
     """
 
     class Meta:
@@ -255,20 +255,25 @@ class TrocaDeDiaForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
         data_falta = cleaned_data.get('data_falta')
+        data_compensacao = cleaned_data.get('data_compensacao')
         if data_falta is None or self.funcionario is None:
+            return cleaned_data
+        if data_compensacao and (data_falta.year, data_falta.month) != (data_compensacao.year, data_compensacao.month):
+            # `TrocaDeDia.clean` recusa com a mensagem certa; as outras checagens
+            # (como "reabra o fechamento") só confundiriam.
             return cleaned_data
         if TrocaDeDia.objects.filter(funcionario=self.funcionario, data_falta=data_falta).exists():
             raise forms.ValidationError(
                 f'Já existe uma compensação combinada para {data_falta:%d/%m/%Y}. Exclua a anterior para lançar outra.'
             )
-        bloqueio = TrocaDeDia(data_falta=data_falta, data_compensacao=cleaned_data.get('data_compensacao')).bloqueio_por_fechamento()
+        bloqueio = TrocaDeDia(data_falta=data_falta, data_compensacao=data_compensacao).bloqueio_por_fechamento()
         if bloqueio:
             raise forms.ValidationError(bloqueio)
         dia = calcular_periodo(self.funcionario, data_falta, data_falta)['dias'][0]
         if not dia['segundos_esperados']:
             raise forms.ValidationError(
                 f'{data_falta:%d/%m/%Y} não é dia de trabalho de {self.funcionario.nome} '
-                '(folga, feriado, férias, atestado ou sem jornada): não há horas faltando para compensar.'
+                '(folga, feriado, férias, atestado, justificativa ou sem jornada): não há horas faltando para compensar.'
             )
         return cleaned_data
 

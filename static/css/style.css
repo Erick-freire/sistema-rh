@@ -2308,6 +2308,32 @@ form .login-campo input#password { padding-right: 46px; }
 .folha-escolha__nome { display: block; font-size: 0.9rem; font-weight: 600; }
 .folha-escolha__sub { display: block; font-size: 0.78rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
 
+/* Aba Justificativas (folha/templates/folha/justificativa.html): tabela de pessoas e dias, editável. */
+.justificativa-tabela td { vertical-align: middle; }
+.justificativa-tabela .justificativa-tabela__marca { width: 32px; text-align: center; }
+.justificativa-tabela__nome { display: block; font-weight: 600; white-space: normal; }
+.justificativa-tabela__sub { display: block; font-size: 0.72rem; color: var(--color-text-muted); white-space: normal; }
+.justificativa-tabela .badge-status { margin-top: 4px; }
+.justificativa-tabela .justificativa-tabela__dias { text-align: right; font-variant-numeric: tabular-nums; }
+.justificativa-tabela .justificativa-tabela__acao { width: 36px; text-align: center; }
+.justificativa-tabela__acao .btn-icone { color: var(--color-text-muted); }
+.justificativa-tabela__acao .btn-icone:hover { color: var(--color-primary); }
+.justificativa-tabela input[type="date"] { width: auto; padding: 5px 8px; font-size: 0.85rem; }
+.justificativa-tabela input[type="date"]:disabled { background-color: transparent; border-color: transparent; color: var(--color-text); }
+.justificativa-tabela input[type="date"].is-alterada { border-color: var(--color-accent); background-color: var(--color-pending-bg); }
+.justificativa-tabela tbody tr[hidden] { display: none; }
+.justificativa-acoes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.justificativa-acoes__marcadas { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.85rem; }
+.justificativa-acoes__marcadas label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--color-text); }
+.justificativa-acoes__marcadas input[type="date"] { width: auto; padding: 5px 8px; font-size: 0.85rem; }
+.justificativa-acoes__contador { color: var(--color-text-muted); }
+.justificativa-selecao { display: flex; flex-wrap: wrap; gap: 8px; }
+.justificativa-problemas ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; }
+@media (max-width: 768px) {
+    .justificativa-acoes { flex-direction: column; align-items: stretch; }
+    .justificativa-acoes__marcadas { justify-content: flex-start; }
+}
+
 /* ---------- Espelho de ponto em PDF (ponto/templates/ponto/exportar_espelho.html) ---------- */
 
 .espelho-ajuda { font-size: 0.78rem; color: var(--color-text-muted); margin-top: 4px; }

@@ -387,7 +387,7 @@ class OcorrenciaEpiPushTests(BasePush):
     def test_advertencia_vai_so_para_o_gestor_e_aprovada_avisa_colaborador(self):
         ocorrencia = self._registrar('advertencia')
         self.assertEqual(self._destinatarios(), [self.gestor.username])
-        self.assertEqual(self._payloads()[0]['url'], reverse('ocorrencias_equipe'))
+        self.assertEqual(self._payloads()[0]['url'], reverse('advertencias_equipe'))
 
         self.webpush.reset_mock()
         self.client.force_login(self.gestor)

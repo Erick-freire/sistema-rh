@@ -65,7 +65,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
                             {% if linha.pode_alterar %}
                                 <input type="text" form="espelho-setor-form" class="batida-input{% if evento.manual %} batida-input--manual{% endif %}" name="{{ celula.nome }}" value="{{ celula.valor }}"
                                        data-original="{{ celula.original }}" inputmode="numeric" maxlength="5" autocomplete="off"
-                                       placeholder="{% if dia.ferias %}Férias{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}"
+                                       placeholder="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}"
                                        aria-label="{% if celula.tipo == 'entrada' %}Entrada{% else %}Saída{% endif %} de {{ f.nome }}"
                                        title="{% if evento.manual %}Lançada manualmente{% elif evento %}Batida do relógio: corrija digitando outro horário{% else %}Digite o horário da batida que faltou{% endif %}">
                                 <input type="hidden" form="espelho-setor-form" name="{{ celula.nome_origem }}" value="{{ celula.origem }}">

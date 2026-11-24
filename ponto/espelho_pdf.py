@@ -70,6 +70,8 @@ def _batida(evento, dia):
 def _observacao(dia):
     if dia['ferias']:
         return 'Férias'
+    if dia['justificativa']:
+        return dia['justificativa'].rotulo
     if dia['atestado']:
         return 'Atestado'
     if dia['sem_jornada']:
@@ -112,7 +114,7 @@ def dados_do_espelho(funcionario, data_inicio, data_fim):
                 # Sem coluna para elas: aparecem na observação para não sumirem do papel.
                 ('A mais: ' + ' '.join(_batida(e, dia['data']) for e in dia['batidas_a_mais'])) if dia['batidas_a_mais'] else '',
             ])),
-            'destaque': dia['folga'] or dia['ferias'] or dia['atestado'] or dia['feriado'],
+            'destaque': dia['folga'] or dia['ferias'] or dia['atestado'] or dia['feriado'] or bool(dia['justificativa']),
         })
 
     totais = resultado['totais']

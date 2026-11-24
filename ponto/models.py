@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models
 
 from funcionarios.models import Funcionario
+from funcionarios.utils import MESES
 from integracao_gov.fields import EncryptedTextField
 
 from .turnos import DURACAO_MAXIMA_TURNO, duracao_do_turno
@@ -400,6 +401,8 @@ class TrocaDeDia(models.Model):
     extra. O que essas horas não cobrirem é descontado em horas -- não vira Dia
     Falta de novo nem entra na compensação com as outras extras (decisões do
     usuário em 16/11/2026). Ver `calculos._aplicar_trocas_de_dia`.
+
+    O dia combinado tem que cair no mesmo mês da falta (24/11/2026, ver `clean`).
     """
     funcionario = models.ForeignKey(Funcionario, on_delete=models.CASCADE, related_name='trocas_de_dia')
     data_falta = models.DateField()
@@ -420,15 +423,27 @@ class TrocaDeDia(models.Model):
         return f'{self.funcionario.nome}: falta {self.data_falta:%d/%m/%Y}, compensa {self.data_compensacao:%d/%m/%Y}'
 
     def clean(self):
-        if self.data_falta and self.data_compensacao and self.data_falta == self.data_compensacao:
+        if not (self.data_falta and self.data_compensacao):
+            return
+        if self.data_falta == self.data_compensacao:
             raise ValidationError({'data_compensacao': 'O dia da compensação precisa ser outro dia, não o da falta.'})
+        # Decisão do usuário em 24/11/2026: a compensação fica dentro do mês da
+        # falta (antes ou depois dela), para o acerto nunca passar para outra
+        # folha -- ex.: faltar em 30/11 e pagar em 02/12 não pode.
+        if (self.data_falta.year, self.data_falta.month) != (self.data_compensacao.year, self.data_compensacao.month):
+            mes = f'{MESES[self.data_falta.month - 1]}/{self.data_falta.year}'
+            raise ValidationError({
+                'data_compensacao': f'A compensação precisa ser no mesmo mês da falta ({mes}): '
+                f'{self.data_falta:%d/%m/%Y} não pode ser paga em {self.data_compensacao:%d/%m/%Y}.'
+            })
 
     def bloqueio_por_fechamento(self):
         """
         Mensagem de erro se o dia da falta ou o combinado cai num mês com a folha
-        já fechada; senão None. A troca liga dois meses: lançada ou excluída
-        depois de um deles fechar, o mês aberto sairia errado (extra paga e
-        falta não descontada, ou o contrário). Quem reabre é o DP/RH.
+        já fechada; senão None. Lançada ou excluída depois de o mês fechar, a
+        folha sairia errada (extra paga e falta não descontada, ou o contrário).
+        Quem reabre é o DP/RH. Olha os dois dias porque compensações lançadas
+        antes de 24/11/2026 podem ligar dois meses.
         """
         from folha.models import Fechamento
 

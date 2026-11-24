@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import justificativa_views, views
 
 app_name = 'folha'
 
@@ -22,6 +22,21 @@ urlpatterns = [
     path(
         'vale-alimentacao/<int:fechamento_id>/vale-alimentacao.xlsx',
         views.exportar_vale_alimentacao_view, name='exportar_vale_alimentacao',
+    ),
+
+    path('justificativas/', justificativa_views.justificativas_view, name='justificativas'),
+    path('justificativas/<int:justificativa_id>/', justificativa_views.justificativa_view, name='justificativa'),
+    path(
+        'justificativas/<int:justificativa_id>/colocar/',
+        justificativa_views.colocar_na_justificativa_view, name='colocar_na_justificativa',
+    ),
+    path(
+        'justificativas/<int:justificativa_id>/periodos/',
+        justificativa_views.periodos_da_justificativa_view, name='periodos_da_justificativa',
+    ),
+    path(
+        'justificativas/<int:justificativa_id>/excluir/',
+        justificativa_views.excluir_justificativa_view, name='excluir_justificativa',
     ),
 
     path('premios/', views.premios_view, name='premios'),

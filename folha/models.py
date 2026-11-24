@@ -1,5 +1,5 @@
 import unicodedata
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.conf import settings
@@ -414,3 +414,196 @@ class MembroPremioSafra(models.Model):
 
     def __str__(self):
         return f'{self.funcionario.nome} em {self.regra}'
+
+
+class Justificativa(models.Model):
+    """
+    Justificativa lançada em massa na aba "Justificativas" do fechamento
+    (pedido do usuário em 24/11/2026): afastamento, férias, licença,
+    suspensão... Funciona como a matriz de EPI: o RH cria a justificativa
+    (ex.: "Férias coletivas dez/2026") e coloca nela as pessoas, cada uma com
+    o seu período (`PeriodoJustificado`). Nos dias do período o espelho mostra
+    a justificativa no lugar da falta, sem o RH abonar dia a dia.
+
+    Efeito no cálculo do ponto (`ponto.calculos._info_dos_dias`):
+    - abona (todos os tipos menos suspensão): o dia fica sem jornada esperada,
+      como no atestado -- não é Dia Falta, não desconta o DSR e não tira a
+      assiduidade nem o V.A;
+    - suspensão: não abona. Suspensão disciplinar não é paga (CLT art. 474),
+      então o dia continua com jornada e, sem batida, é Dia Falta (desconta o
+      dia e o DSR e tira a assiduidade). Só deixa de aparecer como pendência
+      de correção: o espelho mostra "Suspensão".
+    """
+    TIPO_CHOICES = [
+        ('afastamento', 'Afastamento'),
+        ('ferias', 'Férias'),
+        ('licenca', 'Licença'),
+        ('suspensao', 'Suspensão'),
+        ('outra', 'Outra'),
+    ]
+    TIPOS_QUE_NAO_ABONAM = frozenset({'suspensao'})
+
+    nome = models.CharField(max_length=100, help_text='Ex.: Férias coletivas dez/2026, Afastamento INSS.')
+    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES)
+    observacao = models.CharField('Observação', max_length=255, blank=True)
+
+    criado_em = models.DateTimeField(auto_now_add=True)
+    atualizado_em = models.DateTimeField(auto_now=True)
+    atualizado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+
+    class Meta:
+        ordering = ['-atualizado_em']
+
+    def __str__(self):
+        return f'{self.nome} ({self.get_tipo_display()})'
+
+    @property
+    def abona(self):
+        return self.tipo not in self.TIPOS_QUE_NAO_ABONAM
+
+    @property
+    def rotulo(self):
+        """O que aparece no dia do espelho: o tipo, ou o nome quando o tipo é "Outra"."""
+        return self.nome if self.tipo == 'outra' else self.get_tipo_display()
+
+    def clean(self):
+        self.nome = ' '.join((self.nome or '').split())
+
+
+def competencias_fechadas(*periodos):
+    """
+    Os fechamentos já fechados que algum dos `periodos` ((início, fim)) toca.
+    Lançar, mudar ou tirar uma justificativa num mês com a folha fechada
+    deixaria a folha enviada diferente do espelho; quem reabre é o DP/RH.
+    """
+    filtro = models.Q()
+    for inicio, fim in periodos:
+        filtro |= models.Q(competencia__gte=inicio.replace(day=1), competencia__lte=fim)
+    if not filtro:
+        return Fechamento.objects.none()
+    return Fechamento.objects.filter(filtro, status='fechado').order_by('competencia')
+
+
+def mensagem_folha_fechada(fechados):
+    meses = ', '.join(f.competencia_extenso for f in fechados)
+    return f'A folha de {meses} já foi fechada. O RH precisa reabrir o fechamento antes de mudar esses dias.'
+
+
+class PeriodoJustificado(models.Model):
+    """
+    Uma linha da justificativa: a pessoa e os dias em que a justificativa vale
+    (de `data_inicio` a `data_fim`, inclusive, dias corridos). A mesma pessoa
+    pode ter mais de um período na mesma justificativa (ex.: duas suspensões
+    no ano), mas nunca dois períodos que se cruzam, nem em justificativas
+    diferentes: o dia teria duas justificativas e não daria para saber qual vale.
+    Nas telas, quem é colocado numa justificativa sai da outra nesses dias
+    (`sobrepor`); o `clean` só recusa (admin).
+    """
+    justificativa = models.ForeignKey(Justificativa, on_delete=models.CASCADE, related_name='periodos')
+    funcionario = models.ForeignKey(Funcionario, on_delete=models.CASCADE, related_name='periodos_justificados')
+    data_inicio = models.DateField('De')
+    data_fim = models.DateField('Até')
+
+    lancado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+    alterado_em = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['funcionario__nome', 'data_inicio']
+        verbose_name = 'período justificado'
+        verbose_name_plural = 'períodos justificados'
+
+    def __str__(self):
+        return f'{self.funcionario.nome}: {self.justificativa.nome} ({self.descricao_periodo})'
+
+    @property
+    def descricao_periodo(self):
+        return f'{self.data_inicio:%d/%m/%Y} a {self.data_fim:%d/%m/%Y}'
+
+    @property
+    def dias(self):
+        return (self.data_fim - self.data_inicio).days + 1
+
+    def conflitos(self):
+        """Outros períodos da mesma pessoa que se cruzam com este."""
+        return (
+            PeriodoJustificado.objects
+            .filter(funcionario_id=self.funcionario_id, data_inicio__lte=self.data_fim, data_fim__gte=self.data_inicio)
+            .exclude(pk=self.pk)
+            .select_related('justificativa')
+            .order_by('data_inicio')
+        )
+
+    def clean(self):
+        if not (self.data_inicio and self.data_fim):
+            return
+        if self.data_fim < self.data_inicio:
+            raise ValidationError({'data_fim': 'A data final não pode ser antes da inicial.'})
+        if not self.funcionario_id:
+            return
+        outro = self.conflitos().first()
+        if outro is not None:
+            raise ValidationError(
+                f'Já tem {outro.justificativa.nome} de {outro.descricao_periodo}, que se cruza com esses dias.'
+            )
+
+    @classmethod
+    def sobrepor(cls, funcionario, justificativa, inicio, fim, usuario, manter=None):
+        """
+        Abre espaço para `justificativa` valer de `inicio` a `fim` para a pessoa:
+        a justificativa em que ela está sendo colocada (ou cujas datas mudaram)
+        passa por cima da que ela já tinha nesses dias (pedido do usuário em
+        24/11/2026). Os períodos de OUTRAS justificativas perdem esses dias:
+        encurtam, saem ou, se sobram dias dos dois lados, ficam em duas partes.
+        Os da MESMA justificativa que se cruzam juntam-se ao novo.
+
+        `manter`: o período que está mudando de datas (não entra na conta).
+        Devolve (início, fim, removidos, avisos): o período já juntado, os ids
+        apagados e uma frase por período de outra justificativa que mudou.
+        Os dias que trocam de justificativa ficam todos entre `inicio` e `fim`:
+        é só esse trecho que precisa estar com a folha aberta e recalcular.
+        """
+        um_dia = timedelta(days=1)
+        cruzam = (
+            cls.objects.filter(funcionario_id=funcionario.id, data_inicio__lte=fim, data_fim__gte=inicio)
+            .select_related('justificativa').order_by('data_inicio')
+        )
+        if manter is not None and manter.pk:
+            cruzam = cruzam.exclude(pk=manter.pk)
+        removidos, avisos = [], []
+        novo_inicio, novo_fim = inicio, fim
+        for outro in cruzam:
+            antes = outro.descricao_periodo
+            if outro.justificativa_id == justificativa.id:
+                novo_inicio, novo_fim = min(novo_inicio, outro.data_inicio), max(novo_fim, outro.data_fim)
+                removidos.append(outro.id)
+                outro.delete()
+                continue
+            sobra_antes, sobra_depois = outro.data_inicio < inicio, outro.data_fim > fim
+            quem = f'{funcionario.nome}: {outro.justificativa.nome}'
+            if not (sobra_antes or sobra_depois):
+                removidos.append(outro.id)
+                outro.delete()
+                avisos.append(f'{funcionario.nome} saiu de {outro.justificativa.nome} ({antes}).')
+                continue
+            if sobra_antes and sobra_depois:
+                depois = cls.objects.create(
+                    justificativa=outro.justificativa, funcionario=funcionario,
+                    data_inicio=fim + um_dia, data_fim=outro.data_fim, lancado_por=usuario,
+                )
+                outro.data_fim = inicio - um_dia
+                texto = f'{quem} ficou em duas partes, {outro.descricao_periodo} e {depois.descricao_periodo}'
+            elif sobra_antes:
+                outro.data_fim = inicio - um_dia
+                texto = f'{quem} agora vai de {outro.descricao_periodo}'
+            else:
+                outro.data_inicio = fim + um_dia
+                texto = f'{quem} agora vai de {outro.descricao_periodo}'
+            outro.lancado_por = usuario
+            outro.save()
+            avisos.append(f'{texto} (era {antes}).')
+        return novo_inicio, novo_fim, removidos, avisos

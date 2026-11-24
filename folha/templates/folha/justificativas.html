@@ -1,0 +1,63 @@
+{% extends 'funcionarios/base.html' %}
+{% load rh_icons %}
+
+{% block titulo %}Justificativas{% endblock %}
+
+{% block conteudo %}
+<h1>Fechamento de folha</h1>
+<p class="item-card__subtitulo" style="margin-bottom: 20px;">A planilha mensal que vai para o escritório de contabilidade.</p>
+{% include 'folha/_subnav.html' %}
+
+<p class="folha-intro">
+    Afastamento, férias, licença ou suspensão de várias pessoas de uma vez. Crie a justificativa, abra e coloque nela
+    quem está nessa situação, com o primeiro e o último dia de cada um: nesses dias o espelho de ponto já mostra a
+    justificativa no lugar da falta, sem abonar dia a dia.
+</p>
+
+<div class="card">
+    <div class="card__header"><span class="card__title">Nova justificativa</span></div>
+    <form method="post" class="folha-nova-regra">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="alert alert--erro">{{ form.non_field_errors|join:' ' }}</div>{% endif %}
+        <div>
+            <label for="{{ form.nome.id_for_label }}">Nome</label>
+            {{ form.nome }}
+            {{ form.nome.errors }}
+        </div>
+        <div>
+            <label for="{{ form.tipo.id_for_label }}">Tipo</label>
+            {{ form.tipo }}
+            {{ form.tipo.errors }}
+        </div>
+        <div>
+            <label for="{{ form.observacao.id_for_label }}">{{ form.observacao.label }}</label>
+            {{ form.observacao }}
+            {{ form.observacao.errors }}
+        </div>
+        <button type="submit" class="btn-primario">{% icon 'plus' %} Criar e escolher pessoas</button>
+    </form>
+    <p class="folha-ajuda" style="margin-top: 12px;">
+        Afastamento, férias, licença e "Outra" abonam: o dia não conta falta, não desconta DSR e não tira a
+        assiduidade nem o V.A. Suspensão não é paga: o dia sem batida continua descontado como falta (com o DSR e a
+        assiduidade) e só aparece como "Suspensão" no espelho.
+    </p>
+</div>
+
+{% if abertas %}
+<h2>Em andamento</h2>
+<div class="matriz-cards">
+    {% for justificativa in abertas %}{% include 'folha/_justificativa_card.html' %}{% endfor %}
+</div>
+{% elif not encerradas %}
+<p class="folha-vazio">Nenhuma justificativa ainda.</p>
+{% endif %}
+
+{% if encerradas %}
+<details class="folha-detalhes">
+    <summary>Encerradas (todos os dias já passaram): {{ encerradas|length }}</summary>
+    <div class="matriz-cards">
+        {% for justificativa in encerradas %}{% include 'folha/_justificativa_card.html' %}{% endfor %}
+    </div>
+</details>
+{% endif %}
+{% endblock %}

@@ -2,18 +2,23 @@
 {% load rh_icons %}
 
 {% block titulo %}
-Ocorrências de EPI da equipe
+Advertências da equipe
 {% endblock %}
 
 {% block conteudo %}
-<h1>Ocorrências de EPI da equipe</h1>
+{% comment %}
+Menu "Advertências" do gestor. Hoje a única origem é a não conformidade de EPI
+(OcorrenciaEPI). Outro tipo de advertência entra como nova origem: os cards
+dele em "Para aprovar" e as linhas dele no histórico, com a coluna Origem.
+{% endcomment %}
+<h1>Advertências da equipe</h1>
 <p style="color: var(--color-text-muted);">
-    Não conformidades registradas pela Segurança do Trabalho para a sua equipe. As advertências precisam da sua aprovação:
-    aprovada, o colaborador perde a assiduidade e o vale-alimentação do mês em que a ocorrência foi registrada e recebe o
-    termo de advertência para assinar; recusada, fica registrada só como ocorrência.
+    Advertências dos colaboradores da sua equipe, que precisam da sua aprovação. Aprovada, o colaborador perde a
+    assiduidade e o vale-alimentação do mês em que ela foi registrada e recebe o termo de advertência para assinar;
+    recusada, fica só registrada.
 </p>
 
-<h2>Advertências para aprovar</h2>
+<h2>Para aprovar</h2>
 <div class="lista-cards" style="margin-bottom: 32px;">
     {% for ocorrencia in pendentes %}
     <div class="item-card" style="flex-direction: column; align-items: stretch; gap: 12px; border-left: 3px solid var(--color-accent);">
@@ -22,7 +27,7 @@ Ocorrências de EPI da equipe
             <div class="item-card__corpo">
                 <div class="item-card__titulo">{{ ocorrencia.funcionario.nome }}</div>
                 <div class="item-card__subtitulo">
-                    {{ ocorrencia.funcionario.setor.nome|default:"Sem setor" }} · ocorrência em {{ ocorrencia.data_ocorrencia|date:"d/m/Y" }}
+                    Advertência de EPI · {{ ocorrencia.funcionario.setor.nome|default:"Sem setor" }} · ocorrência em {{ ocorrencia.data_ocorrencia|date:"d/m/Y" }}
                     · registrada por {{ ocorrencia.tecnico.usuario.funcionario.nome|default:ocorrencia.tecnico.username|default:"—" }}
                 </div>
             </div>
@@ -62,16 +67,16 @@ Ocorrências de EPI da equipe
     {% endfor %}
 </div>
 
-<h2>Histórico da equipe</h2>
-<div class="table-responsive">
+<h2>Histórico de advertências</h2>
+<div class="table-responsive" style="margin-bottom: 32px;">
     <table>
         <thead>
             <tr>
                 <th>Data</th>
                 <th>Funcionário</th>
-                <th>EPI</th>
-                <th>Tipo</th>
-                <th>Descrição</th>
+                <th>Origem</th>
+                <th>Motivo</th>
+                <th>Situação</th>
                 <th>Foto</th>
             </tr>
         </thead>
@@ -80,20 +85,47 @@ Ocorrências de EPI da equipe
             <tr>
                 <td>{{ ocorrencia.data_ocorrencia|date:"d/m/Y" }}</td>
                 <td>{{ ocorrencia.funcionario.nome }}</td>
-                <td>{{ ocorrencia.item_catalogo.nome|default:"—" }}</td>
+                <td>EPI{% if ocorrencia.item_catalogo %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">{{ ocorrencia.item_catalogo.nome }}</div>{% endif %}</td>
+                <td style="white-space: pre-line;">{{ ocorrencia.descricao }}</td>
                 <td>
-                    {% if ocorrencia.tipo == 'advertencia' %}
                     <span class="badge-status badge-status--{% if ocorrencia.status_advertencia == 'aprovada' %}rejeitado{% else %}inativo{% endif %}">{{ ocorrencia.get_status_advertencia_display }}</span>
                     {% if ocorrencia.decidido_por %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">por {{ ocorrencia.decidido_por.usuario.funcionario.nome|default:ocorrencia.decidido_por.username }} em {{ ocorrencia.decidido_em|date:"d/m/Y" }}</div>{% endif %}
-                    {% else %}
-                    <span class="badge-status badge-status--inativo">Aviso</span>
-                    {% endif %}
+                    {% if ocorrencia.status_advertencia == 'recusada' and ocorrencia.motivo_recusa %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">{{ ocorrencia.motivo_recusa }}</div>{% endif %}
                 </td>
+                <td>{% if ocorrencia.foto %}<a href="{% url 'ver_foto_ocorrencia_epi' ocorrencia.id %}" target="_blank" title="Ver foto">{% icon 'camera' %}</a>{% else %}—{% endif %}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="6">Nenhuma advertência registrada para a sua equipe.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+{# Avisos não são advertência (não tiram nada do colaborador), mas o gestor é avisado e vem ver aqui. #}
+<h2 id="avisos">Avisos de EPI</h2>
+<p style="color: var(--color-text-muted); font-size: 0.9rem;">Não conformidades registradas só como aviso: sem consequência para o colaborador.</p>
+<div class="table-responsive">
+    <table>
+        <thead>
+            <tr>
+                <th>Data</th>
+                <th>Funcionário</th>
+                <th>EPI</th>
+                <th>Descrição</th>
+                <th>Foto</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for ocorrencia in avisos %}
+            <tr>
+                <td>{{ ocorrencia.data_ocorrencia|date:"d/m/Y" }}</td>
+                <td>{{ ocorrencia.funcionario.nome }}</td>
+                <td>{{ ocorrencia.item_catalogo.nome|default:"—" }}</td>
                 <td style="white-space: pre-line;">{{ ocorrencia.descricao }}</td>
                 <td>{% if ocorrencia.foto %}<a href="{% url 'ver_foto_ocorrencia_epi' ocorrencia.id %}" target="_blank" title="Ver foto">{% icon 'camera' %}</a>{% else %}—{% endif %}</td>
             </tr>
             {% empty %}
-            <tr><td colspan="6">Nenhuma ocorrência registrada para a sua equipe.</td></tr>
+            <tr><td colspan="5">Nenhum aviso de EPI para a sua equipe.</td></tr>
             {% endfor %}
         </tbody>
     </table>

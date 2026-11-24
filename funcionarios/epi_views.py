@@ -785,11 +785,23 @@ def _ocorrencias_da_equipe(usuario):
 
 @login_required
 @papel_required('gestor')
-def ocorrencias_equipe_view(request):
+def advertencias_equipe_view(request):
+    """
+    Menu "Advertências" do gestor (pedido do usuário, 24/11/2026): reúne as
+    advertências da equipe. Hoje a única origem é a não conformidade de EPI;
+    outros tipos de advertência entram aqui como novas origens -- cada um com
+    a sua fila "para aprovar" e a coluna Origem do histórico. Os avisos de EPI
+    (sem consequência) ficam numa seção à parte: o push do aviso traz o
+    gestor para esta tela.
+    """
     ocorrencias = _ocorrencias_da_equipe(request.user.usuario)
-    return render(request, 'funcionarios/epi/ocorrencias_equipe.html', {
-        'pendentes': ocorrencias.filter(tipo='advertencia', status_advertencia='pendente_gestor').order_by('data_ocorrencia'),
-        'historico': ocorrencias.exclude(status_advertencia='pendente_gestor').order_by('-data_ocorrencia', '-criado_em')[:50],
+    advertencias = ocorrencias.filter(tipo='advertencia')
+    return render(request, 'funcionarios/advertencias_equipe.html', {
+        'pendentes': advertencias.filter(status_advertencia='pendente_gestor').order_by('data_ocorrencia'),
+        'historico': advertencias.exclude(status_advertencia='pendente_gestor').order_by(
+            '-data_ocorrencia', '-criado_em',
+        )[:50],
+        'avisos': ocorrencias.filter(tipo='aviso').order_by('-data_ocorrencia', '-criado_em')[:50],
     })
 
 
@@ -841,7 +853,7 @@ def aprovar_advertencia_view(request, ocorrencia_id):
         f'Advertência de {ocorrencia.funcionario.nome} aprovada: perde assiduidade e vale-alimentação de {mes}.'
         f'{aviso_folha}{aviso_termo}',
     )
-    return redirect('ocorrencias_equipe')
+    return redirect('advertencias_equipe')
 
 
 @login_required
@@ -852,7 +864,7 @@ def recusar_advertencia_view(request, ocorrencia_id):
     motivo = request.POST.get('motivo_recusa', '').strip()
     if not motivo:
         messages.error(request, 'Informe o motivo da recusa: a Segurança do Trabalho vai ver.')
-        return redirect('ocorrencias_equipe')
+        return redirect('advertencias_equipe')
     ocorrencia.status_advertencia = 'recusada'
     ocorrencia.decidido_por = request.user
     ocorrencia.decidido_em = timezone.now()
@@ -860,7 +872,7 @@ def recusar_advertencia_view(request, ocorrencia_id):
     ocorrencia.save()
     notificacoes.advertencia_epi_decidida(ocorrencia)
     messages.success(request, f'Advertência de {ocorrencia.funcionario.nome} recusada. Fica registrada só como ocorrência.')
-    return redirect('ocorrencias_equipe')
+    return redirect('advertencias_equipe')
 
 
 # ---------- Termo de advertência (assinatura do colaborador) ----------

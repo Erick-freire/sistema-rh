@@ -140,6 +140,24 @@ class AgruparBatidasTests(unittest.TestCase):
         self.assertEqual(r[0].momentos, [dt(11, 8), dt(11, 20)])
         self.assertEqual(r[1].momentos, [dt(13, 8), dt(13, 20)])
 
+    def test_feriado_e_sabado_trabalhados_nao_emendam_numa_linha_so(self):
+        # Caso real: feriado na sexta (sem turno previsto) e sábado fora de escala.
+        # De 17:51 a 06:52 são 13h01, abaixo do intervalo máximo de 14h, mas o
+        # grupo passaria de 16h -- o sábado tem que virar outro turno.
+        sexta = [dt(17, 6, 56), dt(17, 14, 55), dt(17, 15, 50), dt(17, 17, 51)]
+        sabado = [dt(18, 6, 52), dt(18, 13, 12)]
+        r = agrupar_batidas_em_turnos([], sexta + sabado)
+        self.assertEqual(len(r), 2)
+        self.assertEqual(r[0].data, date(2026, 7, 17))
+        self.assertEqual(r[0].momentos, sexta)
+        self.assertEqual(r[1].data, date(2026, 7, 18))
+        self.assertEqual(r[1].momentos, sabado)
+
+    def test_fora_de_escala_de_12h_com_so_entrada_e_saida_continua_um_turno(self):
+        r = agrupar_batidas_em_turnos([], [dt(11, 19), dt(12, 7, 10)])
+        self.assertEqual(len(r), 1)
+        self.assertEqual(r[0].data, date(2026, 7, 11))
+
     def test_hora_extra_dentro_da_margem_fica_no_turno(self):
         previstos = [turno(6, (8, 0), (17, 0))]
         r = agrupar_batidas_em_turnos(previstos, [dt(6, 8), dt(6, 20, 30)])

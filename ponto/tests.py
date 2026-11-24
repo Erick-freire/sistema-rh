@@ -2977,6 +2977,7 @@ class TrocaDeDiaTests(TestCase):
         self.assertEqual(totais['falta_segundos'], 4 * 3600)  # e não cobre o que o sábado não cobriu
 
     def test_dia_combinado_no_mes_seguinte_acerta_no_mes_seguinte(self):
+        # Desde 24/11/2026 a tela recusa (ver TrocaDeDiaViewTests); vale para as lançadas antes.
         sexta, sabado_seguinte = date(2026, 7, 31), date(2026, 8, 1)
         self._trocar(sexta, sabado_seguinte)
 
@@ -3036,6 +3037,7 @@ class TrocaDeDiaTests(TestCase):
         self.assertEqual(resultado['dias'][1]['segundos_usados_em_troca'], 2 * 3600)
 
     def test_atraso_no_fim_do_mes_compensado_no_mes_seguinte(self):
+        # Desde 24/11/2026 a tela recusa (ver TrocaDeDiaViewTests); vale para as lançadas antes.
         sexta, sabado_seguinte = date(2026, 7, 31), date(2026, 8, 1)
         self._trocar(sexta, sabado_seguinte)
         _bater_ponto(self.funcionario, self.equipamento, sexta, '10:00', '12:00', '13:00', '17:00')  # -2h
@@ -3143,14 +3145,30 @@ class TrocaDeDiaViewTests(TestCase):
         self.assertFalse(TrocaDeDia.objects.exists())
 
     def test_nao_lanca_troca_que_toca_mes_com_folha_fechada(self):
-        Fechamento.objects.create(competencia=date(2026, 7, 1), status='fechado')
+        Fechamento.objects.create(competencia=date(2026, 8, 1), status='fechado')
 
-        # Compensou em julho (fechado) para faltar em agosto: as extras de julho já foram pagas.
-        resposta = self._lancar(self.bia, falta=self.SEGUNDA, compensacao=date(2026, 7, 31))
+        resposta = self._lancar(self.bia)
 
         self.assertFalse(TrocaDeDia.objects.exists())
         mensagens = [str(m) for m in get_messages(resposta.wsgi_request)]
-        self.assertTrue(any('folha de julho/2026 já foi fechada' in m for m in mensagens), mensagens)
+        self.assertTrue(any('folha de agosto/2026 já foi fechada' in m for m in mensagens), mensagens)
+
+    def test_recusa_compensacao_em_outro_mes(self):
+        # Com julho fechado, a mensagem não pode mandar reabrir: nem reabrindo daria.
+        Fechamento.objects.create(competencia=date(2026, 7, 1), status='fechado')
+
+        # Exemplo do usuário: faltar em 30/11 e pagar em 02/12. Antes da falta também não vale.
+        for falta, compensacao in [(date(2026, 11, 30), date(2026, 12, 2)), (self.SEGUNDA, date(2026, 7, 31))]:
+            resposta = self._lancar(self.bia, falta=falta, compensacao=compensacao)
+
+            ultima = [str(m) for m in get_messages(resposta.wsgi_request)][-1]
+            self.assertIn('precisa ser no mesmo mês da falta', ultima)
+            self.assertNotIn('já foi fechada', ultima)
+        self.assertFalse(TrocaDeDia.objects.exists())
+
+        self._lancar(self.bia, falta=date(2026, 11, 30), compensacao=date(2026, 11, 28))  # sábado do mesmo mês
+
+        self.assertTrue(TrocaDeDia.objects.filter(data_falta=date(2026, 11, 30)).exists())
 
     def test_mes_aberto_nao_bloqueia(self):
         Fechamento.objects.create(competencia=date(2026, 8, 1), status='aberto')

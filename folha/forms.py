@@ -2,7 +2,7 @@ from django import forms
 
 from funcionarios.models import Setor
 
-from .models import RegraPremio, RegraPremioPrograma, RegraPremioSafra
+from .models import Justificativa, RegraPremio, RegraPremioPrograma, RegraPremioSafra
 from .services import funcionarios_da_folha
 
 
@@ -103,3 +103,19 @@ class RegraSafraForm(forms.ModelForm):
             'nome': forms.TextInput(attrs={'placeholder': 'Ex.: Safra 2026'}),
             'percentual': forms.NumberInput(attrs={'step': '0.01', 'min': '0.01', 'max': '100'}),
         }
+
+
+class JustificativaForm(forms.ModelForm):
+    """Nome e tipo da justificativa; as pessoas (e os dias de cada uma) são colocadas na tela dela."""
+
+    class Meta:
+        model = Justificativa
+        fields = ['nome', 'tipo', 'observacao']
+        widgets = {
+            'nome': forms.TextInput(attrs={'placeholder': 'Ex.: Férias coletivas dez/2026'}),
+            'observacao': forms.TextInput(attrs={'placeholder': 'Opcional'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['tipo'].choices = [('', 'Escolha o tipo')] + Justificativa.TIPO_CHOICES

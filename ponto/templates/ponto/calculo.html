@@ -133,6 +133,17 @@ document.addEventListener('DOMContentLoaded', function () {
     <div class="card__header">
         <span class="card__title">Justificativas no período</span>
     </div>
+    {% if justificativas_do_periodo %}
+    <ul style="font-size: 0.88rem; padding-left: 18px; margin-bottom: 14px;">
+        {% for periodo in justificativas_do_periodo %}
+        <li>
+            {{ periodo.descricao_periodo }} — {{ periodo.justificativa.get_tipo_display }}:
+            {% if usuario_atual.eh_dp_ou_rh %}<a href="{% url 'folha:justificativa' periodo.justificativa_id %}">{{ periodo.justificativa.nome }}</a>{% else %}{{ periodo.justificativa.nome }}{% endif %}
+            <span style="color: var(--color-text-muted);">· {% if periodo.justificativa.abona %}lançada em massa no fechamento{% else %}não abona: o dia sem batida desconta como falta{% endif %}</span>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
     {% include 'funcionarios/_atestados.html' with proxima=request.get_full_path %}
 </div>
 
@@ -248,7 +259,7 @@ document.addEventListener('DOMContentLoaded', function () {
             <tbody>
                 {% for dia in resultado.dias %}
                 <tr {% if dia.sem_jornada %}style="background-color: var(--color-error-bg);"{% elif dia.folga %}style="background-color: var(--color-neutral-bg);"{% elif dia.marcacao_impar %}style="background-color: var(--color-pending-bg);"{% endif %}
-                    title="{% if dia.ferias %}Férias{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
+                    title="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
                     <td>
                         {{ dia.data|date:'d/m' }} - {{ dia.data|date:'D' }}
                         {% if dia.troca %}<br><span class="espelho-ajuda">Compensa em {{ dia.troca.data_compensacao|date:'d/m' }}</span>{% endif %}
@@ -260,13 +271,13 @@ document.addEventListener('DOMContentLoaded', function () {
                             {% if pode_alterar %}
                                 <input type="text" class="batida-input{% if evento.manual %} batida-input--manual{% endif %}" name="{{ celula.nome }}" value="{{ celula.valor }}"
                                        data-original="{{ celula.original }}" inputmode="numeric" maxlength="5" autocomplete="off"
-                                       placeholder="{% if dia.ferias %}Férias{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}"
+                                       placeholder="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}"
                                        aria-label="{% if celula.tipo == 'entrada' %}Entrada{% else %}Saída{% endif %} de {{ dia.data|date:'d/m' }}"
                                        title="{% if evento.manual %}Lançada manualmente{% elif evento %}Batida do relógio: corrija digitando outro horário{% else %}Digite o horário da batida que faltou{% endif %}">
                                 <input type="hidden" name="{{ celula.nome_origem }}" value="{{ celula.origem }}">
                                 {% if evento %}{{ evento.momento|marca_dia_turno:dia.data }}{% endif %}
                             {% else %}
-                                {% if evento %}{{ evento.momento|time:'H:i' }}{{ evento.momento|marca_dia_turno:dia.data }}{% if evento.manual %}<span title="Lançado manualmente">*</span>{% endif %}{% elif dia.ferias %}Férias{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}
+                                {% if evento %}{{ evento.momento|time:'H:i' }}{{ evento.momento|marca_dia_turno:dia.data }}{% if evento.manual %}<span title="Lançado manualmente">*</span>{% endif %}{% elif dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}
                             {% endif %}
                             {% endwith %}
                             {% if forloop.last and dia.batidas_a_mais %}

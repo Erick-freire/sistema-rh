@@ -1,0 +1,299 @@
+{% extends 'funcionarios/base.html' %}
+{% load rh_icons %}
+
+{% block titulo %}{{ justificativa.nome }} · justificativa{% endblock %}
+
+{% block conteudo %}
+<h1 class="titulo-com-voltar">
+    <a href="{% url 'folha:justificativas' %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
+    {{ justificativa.nome }}
+</h1>
+<p class="item-card__subtitulo" style="margin-bottom: 20px;">
+    {{ justificativa.get_tipo_display }} · {{ pessoas }} pessoa(s){% if em_vigor %} · {{ em_vigor }} em vigor hoje{% endif %}{% if justificativa.observacao %} · {{ justificativa.observacao }}{% endif %}
+</p>
+{% include 'folha/_subnav.html' %}
+
+<p class="folha-intro">
+    {% if justificativa.abona %}
+    Nos dias de cada linha o espelho de ponto mostra "{{ justificativa.rotulo }}": o dia não conta falta, não desconta
+    DSR e não tira a assiduidade nem o V.A.
+    {% else %}
+    Suspensão não é paga: nos dias de cada linha o espelho mostra "{{ justificativa.rotulo }}", e o dia sem batida
+    continua descontado como falta, com o DSR e a assiduidade.
+    {% endif %}
+    Os fechamentos abertos recalculam o ponto de quem mudou ao abrir a grade; mês com a folha fechada não muda.
+</p>
+
+{% for quadro in quadros %}
+<div class="alert alert--{{ quadro.classe }} justificativa-problemas"{% if quadro.classe == 'erro' %} role="alert"{% endif %}>
+    {% icon 'alert-triangle' %}
+    <div>
+        <strong>{{ quadro.titulo }}</strong>
+        <ul>{% for item in quadro.itens %}<li>{{ item }}</li>{% endfor %}</ul>
+    </div>
+</div>
+{% endfor %}
+
+<div class="card" id="tabela">
+    <div class="card__header"><span class="card__title">Pessoas e dias ({{ linhas|length }})</span></div>
+    {% if linhas %}
+    <form method="post" action="{% url 'folha:periodos_da_justificativa' justificativa.id %}" data-tabela-justificativa>
+        {% csrf_token %}
+        {% if linhas|length > 8 %}
+        <div class="folha-filtros">
+            <input type="search" placeholder="Buscar por nome, matrícula ou setor" aria-label="Buscar na tabela" data-busca>
+            <label class="folha-filtros__opcao"><input type="checkbox" data-so-hoje> Só quem está em vigor hoje</label>
+        </div>
+        {% endif %}
+        <div class="table-responsive">
+            <table class="tabela-compacta justificativa-tabela">
+                <thead>
+                    <tr>
+                        <th class="justificativa-tabela__marca"><input type="checkbox" data-marcar-todas aria-label="Marcar todas as linhas visíveis"{% if not editaveis %} disabled{% endif %}></th>
+                        <th>Colaborador</th>
+                        <th>De</th>
+                        <th>Até</th>
+                        <th class="justificativa-tabela__dias">Dias</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for linha in linhas %}{% with periodo=linha.periodo funcionario=linha.periodo.funcionario %}
+                    <tr data-texto="{{ funcionario.nome }} {{ funcionario.matricula }} {{ funcionario.setor.nome }}"{% if periodo.data_inicio <= hoje and periodo.data_fim >= hoje %} data-hoje{% endif %}>
+                        <td class="justificativa-tabela__marca">
+                            <input type="checkbox" name="periodo" value="{{ periodo.id }}" aria-label="Marcar {{ funcionario.nome }}"{% if not linha.editavel %} disabled{% endif %}>
+                        </td>
+                        <td>
+                            <span class="justificativa-tabela__nome">{{ funcionario.nome }}</span>
+                            <span class="justificativa-tabela__sub">
+                                {{ funcionario.matricula|default:'—' }} · {{ funcionario.setor.nome|default:'sem setor' }}{% if linha.lancado_por %} · por {{ linha.lancado_por }}{% endif %}
+                            </span>
+                            {% if linha.travado %}
+                            <span class="badge-status badge-status--inativo" title="Os dias tocam um mês com a folha fechada: o RH reabre o fechamento para mudar.">folha fechada</span>
+                            {% elif not linha.pode_alterar %}
+                            <span class="badge-status badge-status--inativo" title="Quem é DP/RH só o gerente do RH altera.">só o gerente do RH</span>
+                            {% endif %}
+                        </td>
+                        <td><input type="date" name="inicio_{{ periodo.id }}" value="{{ periodo.data_inicio|date:'Y-m-d' }}" aria-label="De ({{ funcionario.nome }})"{% if not linha.editavel %} disabled{% endif %}></td>
+                        <td><input type="date" name="fim_{{ periodo.id }}" value="{{ periodo.data_fim|date:'Y-m-d' }}" aria-label="Até ({{ funcionario.nome }})"{% if not linha.editavel %} disabled{% endif %}></td>
+                        <td class="justificativa-tabela__dias">{{ periodo.dias }}</td>
+                        <td class="justificativa-tabela__acao">
+                            <a href="{% url 'ponto:listar_calculo' %}?funcionario={{ funcionario.id }}&data_inicio={{ periodo.data_inicio|date:'Y-m-d' }}&data_fim={{ periodo.data_fim|date:'Y-m-d' }}"
+                               class="btn-icone" title="Ver o espelho de ponto destes dias" aria-label="Espelho de ponto de {{ funcionario.nome }}">{% icon 'eye' %}</a>
+                        </td>
+                    </tr>
+                    {% endwith %}{% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="justificativa-acoes">
+            <button type="submit" name="acao" value="salvar" class="btn-primario">Salvar datas</button>
+            <div class="justificativa-acoes__marcadas">
+                <span class="justificativa-acoes__contador" data-contador>Nenhuma linha marcada</span>
+                <label>De <input type="date" name="aplicar_inicio"></label>
+                <label>Até <input type="date" name="aplicar_fim"></label>
+                <button type="submit" name="acao" value="aplicar" class="btn-outline btn-sm" data-precisa-marcar>Aplicar nas marcadas</button>
+                <button type="submit" name="acao" value="retirar" class="btn-outline btn-sm" data-precisa-marcar
+                        data-confirmar-titulo="Retirar da justificativa"
+                        data-confirmar="As linhas marcadas saem de {{ justificativa.nome }}. Nesses dias o espelho volta a mostrar falta onde não houver batida.">{% icon 'trash' %} Retirar marcadas</button>
+            </div>
+        </div>
+        <p class="folha-ajuda">
+            Mude as datas direto na tabela e clique em Salvar datas. Para várias linhas de uma vez, marque-as, preencha De
+            e/ou Até (o que ficar em branco não muda; ex.: só o Até, para prorrogar todos) e clique em Aplicar nas marcadas.
+            Se os dias novos cruzarem outra justificativa da pessoa, vale esta: a outra perde esses dias.
+        </p>
+    </form>
+    {% else %}
+    <p class="folha-vazio">Ninguém ainda. Escolha abaixo quem entra e os dias.</p>
+    {% endif %}
+</div>
+
+<div class="card" id="colocar">
+    <div class="card__header"><span class="card__title">Colocar pessoas</span></div>
+    {% if candidatos %}
+    <form method="post" action="{% url 'folha:colocar_na_justificativa' justificativa.id %}" data-escolha-justificativa>
+        {% csrf_token %}
+        <div class="form-grid">
+            <div>
+                <label for="colocar-inicio">Primeiro dia</label>
+                <input type="date" id="colocar-inicio" name="data_inicio" required>
+            </div>
+            <div>
+                <label for="colocar-fim">Último dia</label>
+                <input type="date" id="colocar-fim" name="data_fim" required>
+            </div>
+        </div>
+        <p class="folha-ajuda">
+            Os mesmos dias para todos os marcados; depois dá para ajustar pessoa a pessoa na tabela. Quem já tem outra
+            justificativa nesses dias sai dela nesses dias e passa a ter esta.
+        </p>
+
+        <div class="folha-filtros" style="margin-top: 14px;">
+            <input type="search" placeholder="Buscar por nome, matrícula, setor ou cargo" aria-label="Buscar colaborador" data-busca>
+            <select data-setor aria-label="Filtrar por setor">
+                <option value="">Todos os setores</option>
+                {% for setor in setores %}<option value="{{ setor }}">{{ setor }}</option>{% endfor %}
+            </select>
+            <label class="folha-filtros__opcao"><input type="checkbox" data-so-fora checked> Só quem não está nesta justificativa</label>
+        </div>
+        <div class="justificativa-selecao">
+            <button type="button" class="btn-outline btn-sm" data-marcar-visiveis>Marcar todos da lista</button>
+            <button type="button" class="btn-outline btn-sm" data-desmarcar>Desmarcar todos</button>
+        </div>
+        <ul class="folha-escolha">
+            {% for item in candidatos %}{% with funcionario=item.funcionario %}
+            <li data-texto="{{ funcionario.nome }} {{ funcionario.matricula }} {{ funcionario.setor.nome }} {{ funcionario.cargo }}" data-setor="{{ funcionario.setor.nome }}"{% if item.ja_esta %} data-ja-esta{% endif %}>
+                <label>
+                    <input type="checkbox" name="funcionario" value="{{ funcionario.id }}">
+                    <span>
+                        <span class="folha-escolha__nome">{{ funcionario.nome }}</span>
+                        <span class="folha-escolha__sub">
+                            {{ funcionario.matricula|default:'—' }} · {{ funcionario.setor.nome|default:'sem setor' }} · {{ funcionario.cargo|default:'sem cargo' }}{% if item.ja_esta %} · já está nesta justificativa{% endif %}{% if item.em_outra %} · tem {{ item.em_outra.justificativa.nome }} ({{ item.em_outra.descricao_periodo }}){% endif %}
+                        </span>
+                    </span>
+                </label>
+            </li>
+            {% endwith %}{% endfor %}
+        </ul>
+        <button type="submit" class="btn-primario" style="margin-top: 12px;" data-botao-colocar>{% icon 'plus' %} <span>Colocar marcados</span></button>
+    </form>
+    {% else %}
+    <p class="folha-vazio">Nenhum colaborador ativo que você possa colocar.</p>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div class="card__header"><span class="card__title">Nome e tipo</span></div>
+    <form method="post">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="alert alert--erro">{{ form.non_field_errors|join:' ' }}</div>{% endif %}
+        <div class="form-grid form-grid--3">
+            <div>
+                <label for="{{ form.nome.id_for_label }}">Nome</label>
+                {{ form.nome }}
+                {{ form.nome.errors }}
+            </div>
+            <div>
+                <label for="{{ form.tipo.id_for_label }}">Tipo</label>
+                {{ form.tipo }}
+                {{ form.tipo.errors }}
+            </div>
+            <div>
+                <label for="{{ form.observacao.id_for_label }}">{{ form.observacao.label }}</label>
+                {{ form.observacao }}
+                {{ form.observacao.errors }}
+            </div>
+        </div>
+        <p class="folha-ajuda" style="margin-top: 8px;">Trocar para suspensão, ou de suspensão para outro tipo, muda o desconto de todas as linhas.</p>
+        <div class="folha-acoes" style="margin: 16px 0 0;">
+            <button type="submit" class="btn-primario">Salvar</button>
+        </div>
+    </form>
+    <form method="post" action="{% url 'folha:excluir_justificativa' justificativa.id %}" style="margin-top: 12px;">
+        {% csrf_token %}
+        <button type="submit" class="btn-outline btn-sm" data-confirmar-titulo="Excluir justificativa"
+                data-confirmar="As {{ linhas|length }} linha(s) saem junto. Nesses dias o espelho volta a mostrar falta onde não houver batida.">{% icon 'trash' %} Excluir justificativa</button>
+    </form>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var normalizar = function (texto) {
+        return (texto || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+    };
+
+    // Tabela: busca, marcar todas as visíveis, contador e datas mudadas em destaque.
+    var tabela = document.querySelector('[data-tabela-justificativa]');
+    if (tabela) {
+        var linhas = Array.prototype.slice.call(tabela.querySelectorAll('tbody tr'));
+        var busca = tabela.querySelector('[data-busca]');
+        var soHoje = tabela.querySelector('[data-so-hoje]');
+        var marcarTodas = tabela.querySelector('[data-marcar-todas]');
+        var contador = tabela.querySelector('[data-contador]');
+        var botoes = tabela.querySelectorAll('[data-precisa-marcar]');
+        linhas.forEach(function (linha) { linha.dataset.busca = normalizar(linha.dataset.texto); });
+
+        var caixa = function (linha) { return linha.querySelector('input[name="periodo"]'); };
+        var contar = function () {
+            var marcadas = linhas.filter(function (linha) { return caixa(linha).checked; }).length;
+            contador.textContent = marcadas ? marcadas + ' linha(s) marcada(s):' : 'Nenhuma linha marcada';
+            botoes.forEach(function (botao) { botao.disabled = marcadas === 0; });
+        };
+        // Linha marcada continua à vista, mesmo fora do filtro: a ação vale para ela.
+        var filtrar = function () {
+            var termo = busca ? normalizar(busca.value.trim()) : '';
+            linhas.forEach(function (linha) {
+                var escondida = (soHoje && soHoje.checked && !linha.hasAttribute('data-hoje'))
+                    || (termo && linha.dataset.busca.indexOf(termo) === -1);
+                linha.hidden = escondida && !caixa(linha).checked;
+            });
+        };
+        if (busca) busca.addEventListener('input', filtrar);
+        if (soHoje) soHoje.addEventListener('change', filtrar);
+        marcarTodas.addEventListener('change', function () {
+            linhas.forEach(function (linha) {
+                var entrada = caixa(linha);
+                if (!linha.hidden && !entrada.disabled) entrada.checked = marcarTodas.checked;
+            });
+            contar();
+        });
+        tabela.addEventListener('change', function (evento) {
+            if (evento.target.name === 'periodo') contar();
+        });
+        tabela.addEventListener('input', function (evento) {
+            var campo = evento.target;
+            if (campo.type === 'date' && /^(inicio|fim)_/.test(campo.name)) {
+                campo.classList.toggle('is-alterada', campo.value !== campo.defaultValue);
+            }
+        });
+        contar();
+    }
+
+    // Escolha de quem colocar: busca, setor, "só quem não está", marcar todos da lista e contador no botão.
+    var escolha = document.querySelector('[data-escolha-justificativa]');
+    if (escolha) {
+        var itens = Array.prototype.slice.call(escolha.querySelectorAll('.folha-escolha li'));
+        var buscaPessoa = escolha.querySelector('[data-busca]');
+        var setor = escolha.querySelector('[data-setor]');
+        var soFora = escolha.querySelector('[data-so-fora]');
+        var botaoColocar = escolha.querySelector('[data-botao-colocar]');
+        itens.forEach(function (item) { item.dataset.busca = normalizar(item.dataset.texto); });
+
+        var caixaItem = function (item) { return item.querySelector('input'); };
+        var filtrarPessoas = function () {
+            var termo = normalizar(buscaPessoa.value.trim());
+            itens.forEach(function (item) {
+                var escondido = (soFora.checked && item.hasAttribute('data-ja-esta'))
+                    || (setor.value && item.dataset.setor !== setor.value)
+                    || (termo && item.dataset.busca.indexOf(termo) === -1);
+                item.hidden = escondido && !caixaItem(item).checked;
+            });
+        };
+        var contarPessoas = function () {
+            var marcados = itens.filter(function (item) { return caixaItem(item).checked; }).length;
+            botaoColocar.disabled = marcados === 0;
+            botaoColocar.querySelector('span').textContent = marcados ? 'Colocar ' + marcados + ' marcado(s)' : 'Colocar marcados';
+        };
+        buscaPessoa.addEventListener('input', filtrarPessoas);
+        setor.addEventListener('change', filtrarPessoas);
+        soFora.addEventListener('change', filtrarPessoas);
+        escolha.querySelector('[data-marcar-visiveis]').addEventListener('click', function () {
+            itens.forEach(function (item) { if (!item.hidden) caixaItem(item).checked = true; });
+            contarPessoas();
+        });
+        escolha.querySelector('[data-desmarcar]').addEventListener('click', function () {
+            itens.forEach(function (item) { caixaItem(item).checked = false; });
+            filtrarPessoas();
+            contarPessoas();
+        });
+        escolha.addEventListener('change', function (evento) {
+            if (evento.target.name === 'funcionario') contarPessoas();
+        });
+        filtrarPessoas();
+        contarPessoas();
+    }
+});
+</script>
+{% endblock %}

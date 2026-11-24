@@ -1,8 +1,8 @@
 from django.contrib import admin
 
 from .models import (
-    AlteracaoCelula, Fechamento, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra, RegraPremio,
-    RegraPremioPrograma, RegraPremioSafra,
+    AlteracaoCelula, Fechamento, Justificativa, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra,
+    PeriodoJustificado, RegraPremio, RegraPremioPrograma, RegraPremioSafra,
 )
 
 
@@ -71,3 +71,20 @@ class RegraPremioSafraAdmin(admin.ModelAdmin):
     list_display = ('nome', 'percentual', 'vigente_de', 'vigente_ate', 'atualizado_em')
     search_fields = ('nome', 'membros__funcionario__nome')
     inlines = [MembroPremioSafraInline]
+
+
+class PeriodoJustificadoInline(admin.TabularInline):
+    model = PeriodoJustificado
+    extra = 0
+    raw_id_fields = ('funcionario',)
+    readonly_fields = ('lancado_por', 'alterado_em')
+
+
+@admin.register(Justificativa)
+class JustificativaAdmin(admin.ModelAdmin):
+    """A tela do dia a dia é a aba Justificativas do fechamento: lá ela bloqueia mês com a folha fechada."""
+
+    list_display = ('nome', 'tipo', 'atualizado_em')
+    list_filter = ('tipo',)
+    search_fields = ('nome', 'periodos__funcionario__nome')
+    inlines = [PeriodoJustificadoInline]

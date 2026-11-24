@@ -21,8 +21,9 @@ Como a janela de cada turno é definida:
 O limite existe por causa do 12x36: entre dois turnos há 36h, e sem o limite a
 janela de um turno engoliria metade do dia de folga, escondendo um "dobrou o turno".
 
-Batidas fora de qualquer janela (folga, ou funcionário sem escala) são agrupadas
-por proximidade (INTERVALO_MAXIMO_ENTRE_BATIDAS) e viram um turno sem previsão.
+Batidas fora de qualquer janela (folga, feriado, ou funcionário sem escala) são
+agrupadas por proximidade (INTERVALO_MAXIMO_ENTRE_BATIDAS) e viram um turno sem
+previsão -- sem que o grupo passe de DURACAO_MAXIMA_TURNO desde a primeira batida.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -125,10 +126,18 @@ def _janelas(previstos, margem_maxima):
     return janelas
 
 
-def _agrupar_sobras(sobras, intervalo_maximo, tzinfo, chave):
+def _agrupar_sobras(sobras, intervalo_maximo, tzinfo, chave, duracao_maxima=DURACAO_MAXIMA_TURNO):
+    # Duas regras para continuar no mesmo grupo: a batida está perto da anterior
+    # (intervalo_maximo) E o grupo não passa de um turno (duracao_maxima). Só a
+    # primeira não basta: feriado na sexta (sai 17:51) + sábado fora de escala
+    # (entra 06:52) dá 13h de intervalo e emendava os dois dias numa linha só.
     grupos = []
     for item in sobras:
-        if grupos and chave(item) - chave(grupos[-1][-1]) <= intervalo_maximo:
+        if (
+            grupos
+            and chave(item) - chave(grupos[-1][-1]) <= intervalo_maximo
+            and chave(item) - chave(grupos[-1][0]) <= duracao_maxima
+        ):
             grupos[-1].append(item)
         else:
             grupos.append([item])

@@ -776,12 +776,28 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
         self.assertEqual((ocorrencia.tipo, ocorrencia.status_advertencia), ('aviso', ''))
 
         self.client.force_login(self.user_gestor)
-        response = self.client.get(reverse('ocorrencias_equipe'))
+        response = self.client.get(reverse('advertencias_equipe'))
         self.assertEqual(list(response.context['pendentes']), [])
+        # Aviso não é advertência: fica na seção de avisos, fora do histórico.
+        self.assertEqual(list(response.context['historico']), [])
+        self.assertEqual(list(response.context['avisos']), [ocorrencia])
         self.assertContains(response, 'Sem óculos na linha.')
 
         self.client.force_login(self.user_colaborador)
         self.assertContains(self.client.get(reverse('meus_epis')), 'Aviso de 05/10/2026')
+
+    def test_menu_do_gestor_se_chama_advertencias(self):
+        self.client.force_login(self.user_gestor)
+        response = self.client.get(reverse('advertencias_equipe'))
+        self.assertContains(response, f'<a href="{reverse("advertencias_equipe")}">')
+        self.assertContains(response, 'Advertências')
+        self.assertNotContains(response, 'Ocorrências de EPI')
+
+    def test_endereco_antigo_vai_para_advertencias(self):
+        # Pushes já enviados apontam para /equipe/ocorrencias-epi/.
+        self.client.force_login(self.user_gestor)
+        self.assertRedirects(self.client.get('/equipe/ocorrencias-epi/'), reverse('advertencias_equipe'),
+                             fetch_redirect_response=False)
 
     def test_advertencia_espera_gestor_e_colaborador_so_ve_depois_de_aprovada(self):
         self._registrar('advertencia')
@@ -792,9 +808,9 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
         self.assertNotContains(self.client.get(reverse('meus_epis')), 'Sem óculos na linha.')
 
         self.client.force_login(self.user_gestor)
-        response = self.client.get(reverse('ocorrencias_equipe'))
+        response = self.client.get(reverse('advertencias_equipe'))
         self.assertEqual(list(response.context['pendentes']), [ocorrencia])
-        self.assertEqual(response.context['badge_advertencias_epi'], 1)
+        self.assertEqual(response.context['badge_advertencias'], 1)
 
         self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
         ocorrencia.refresh_from_db()

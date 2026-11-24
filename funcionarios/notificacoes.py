@@ -387,12 +387,12 @@ def ocorrencia_epi_registrada(ocorrencia):
         notificar(
             gestores, 'Advertência para aprovar',
             f'{funcionario.nome}: {resumo} Aprovada, perde assiduidade e vale-alimentação do mês.',
-            reverse('ocorrencias_equipe'), tag=tag, exceto=ocorrencia.tecnico,
+            reverse('advertencias_equipe'), tag=tag, exceto=ocorrencia.tecnico,
         )
         return
     notificar(
         gestores, 'Ocorrência de EPI na equipe', f'Aviso para {funcionario.nome}: {resumo}',
-        reverse('ocorrencias_equipe'), tag=tag, exceto=ocorrencia.tecnico,
+        reverse('advertencias_equipe') + '#avisos', tag=tag, exceto=ocorrencia.tecnico,
     )
     notificar(
         _user_do_funcionario(funcionario), 'Aviso da Segurança do Trabalho', resumo, reverse('meus_epis'), tag=tag,
