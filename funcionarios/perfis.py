@@ -45,8 +45,8 @@ def responsavel_terceiro_de(user):
 def acesso_encerrado(user):
     """
     Conta de quem saiu: CLT desligado (`Funcionario.status` 'inativo', marcado
-    pela importação na data da demissão) ou responsável de prestadora que o RH
-    inativou. Não entra, não mantém sessão aberta e não recebe aviso -- ver
+    pelo RH/DP na ficha ou pela importação na data da demissão) ou responsável
+    de prestadora que o RH inativou. Não entra, não mantém sessão aberta e não recebe aviso -- ver
     `backends.CpfOuLoginGestorBackend.user_can_authenticate`. Reativou, volta.
     """
     usuario = usuario_de(user)

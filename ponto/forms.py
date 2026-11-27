@@ -64,6 +64,16 @@ _CAMPOS_HORARIO_DIA = ('entrada1', 'saida1', 'entrada2', 'saida2', 'entrada3', '
 class HorarioDiaForm(forms.ModelForm):
     def clean(self):
         cleaned_data = super().clean()
+        # Entrada sem saída (ou o contrário): o cálculo ignora o par inteiro e o
+        # dia sai com horas a menos, sem aviso nenhum.
+        for numero in (1, 2, 3):
+            entrada, saida = f'entrada{numero}', f'saida{numero}'
+            if entrada in self.errors or saida in self.errors:
+                continue  # hora malformada: o próprio campo já explica
+            if bool(cleaned_data.get(entrada)) != bool(cleaned_data.get(saida)):
+                raise forms.ValidationError(
+                    f'O {numero}º par está incompleto: preencha a entrada e a saída, ou deixe as duas em branco.'
+                )
         horas = [cleaned_data.get(campo) for campo in _CAMPOS_HORARIO_DIA if cleaned_data.get(campo)]
         duracao = duracao_do_turno(horas)
         # Um par com saída antes da entrada é lido como turno que atravessa a

@@ -430,6 +430,26 @@ class Usuario(models.Model):
     def pode_alterar_ponto_e_folha_de(self, funcionario):
         return self.funcionarios_que_altera().filter(id=funcionario.id).exists()
 
+    def motivo_para_nao_inativar(self, funcionario):
+        """
+        '' se esta conta inativa/reativa `funcionario` (desligamento); senão, o porquê.
+        Só DP/RH, e com a regra de quem altera o cadastro (`funcionarios_que_altera`:
+        DP/RH não mexe em si nem em outro DP/RH, pede ao gerente do RH). Ninguém
+        inativa a si mesmo -- cairia do sistema no meio da ação. A conta de
+        administrador do sistema também fica de fora: inativada, a TI perderia
+        o /admin/ e a configuração dos relógios; quem a inativa é a própria TI, no /admin/.
+        """
+        if not self.eh_dp_ou_rh():
+            return 'Só o RH e o DP inativam ou reativam colaboradores.'
+        if funcionario.id == self.funcionario_id:
+            return 'Você não pode inativar o seu próprio cadastro. Peça a outra pessoa do RH.'
+        conta = getattr(funcionario, 'usuario', None)
+        if conta is not None and conta.eh_administrador_do_sistema():
+            return 'Conta de administrador do sistema: só a TI inativa ou reativa, pelo /admin/.'
+        if not self.pode_alterar_ponto_e_folha_de(funcionario):
+            return MENSAGEM_ALTERACAO_RESTRITA
+        return ''
+
     def eh_dp_ou_rh(self):
         """Quem opera os módulos do dia a dia (funcionários, férias, ponto, comodatos...)."""
         return self.papel == 'dp' or self.eh_rh()

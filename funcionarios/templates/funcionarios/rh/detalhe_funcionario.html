@@ -189,6 +189,42 @@
             {% endif %}
             {% endif %}
         </div>
+
+        {% if usuario_atual.eh_dp_ou_rh %}
+        {# Desligamento: o status 'inativo' tira o acesso, o relógio, a folha nova e o espelho; o histórico fica. #}
+        <div class="card">
+            <div class="card__title" style="margin-bottom: 8px;">Desligamento</div>
+            {% if funcionario.status == 'inativo' %}
+            <p style="color: var(--color-text-muted); font-size: 0.88rem;">
+                Colaborador inativo: não entra no sistema, não está no relógio e não entra nos fechamentos de folha novos.
+                O histórico continua nesta ficha.
+            </p>
+            {% if not motivo_nao_inativa %}
+            <form method="post" action="{% url 'reativar_funcionario' funcionario.id %}" style="margin-top: 12px;">
+                {% csrf_token %}
+                <button type="submit" class="btn-outline btn-sm"
+                        data-confirmar="Reativar {{ funcionario.nome }}? Volta a entrar no sistema com a senha que tinha, é cadastrado de novo no relógio e entra nos próximos fechamentos de folha."
+                        data-confirmar-titulo="Reativar colaborador">{% icon 'check-circle' %} Reativar colaborador</button>
+            </form>
+            {% endif %}
+            {% else %}
+            <p style="color: var(--color-text-muted); font-size: 0.88rem;">
+                Quando o colaborador deixar a empresa, inative o cadastro. O histórico de ponto, folha e documentos continua nesta ficha.
+            </p>
+            {% if not motivo_nao_inativa %}
+            <form method="post" action="{% url 'inativar_funcionario' funcionario.id %}" style="margin-top: 12px;">
+                {% csrf_token %}
+                <button type="submit" class="btn-outline btn-sm"
+                        data-confirmar="Inativar {{ funcionario.nome }}? A pessoa perde o acesso ao sistema na hora, sai do relógio na próxima sincronização e não entra mais nos fechamentos de folha nem no espelho por setor."
+                        data-confirmar-titulo="Inativar colaborador">{% icon 'x' %} Inativar colaborador</button>
+            </form>
+            {% endif %}
+            {% endif %}
+            {% if motivo_nao_inativa %}
+            <p style="color: var(--color-text-muted); font-size: 0.85rem; margin-top: 12px;">{% icon 'lock' %} {{ motivo_nao_inativa }}</p>
+            {% endif %}
+        </div>
+        {% endif %}
     </div>
 
     <div>

@@ -18,6 +18,7 @@ from .models import Funcionario, Setor, Usuario
 # de buscar o registro.
 ACOES_DO_RH = [
     'gerar_acesso_funcionario', 'resetar_senha_funcionario', 'alternar_acesso_rh', 'gerar_contrato',
+    'inativar_funcionario', 'reativar_funcionario',
     'rejeitar_documento', 'validar_funcionario', 'aceitar_sugestao_ferias', 'adiar_ferias',
     'rh_concluir_ferias', 'marcar_aviso_visualizado', 'gerar_pdf_comodato', 'gerar_pdf_ficha_epi',
     'ponto:enviar_equipamento', 'ponto:receber_equipamento', 'ponto:excluir_horario', 'ponto:excluir_feriado',
@@ -48,7 +49,7 @@ class AcoesSoPorPostTests(TestCase):
         self.client.force_login(self.user_rh)
         urls = [reverse(nome, args=[999]) for nome in ACOES_DO_RH]
         urls += [reverse(nome) for nome in ACOES_DO_RH_SEM_ID]
-        self.assertEqual(len(urls), 24)
+        self.assertEqual(len(urls), 26)
 
         for url in urls:
             with self.subTest(url=url):

@@ -7,7 +7,7 @@
 
 {% block conteudo %}
 <h1 class="titulo-com-voltar">
-    <a href="{% url 'ponto:listar_horarios' %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
+    <a href="{% if proxima %}{{ proxima }}{% else %}{% url 'ponto:listar_horarios' %}{% endif %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
     {% if horario %}Editar horário {{ horario.numero }}{% else %}Novo horário{% endif %}
 </h1>
 
@@ -26,6 +26,8 @@
 <div class="card">
     <form method="post">
         {% csrf_token %}
+        {# Veio da janela "Novo horário" do Espelho e cálculo: salvo, volta para lá. #}
+        {% if proxima %}<input type="hidden" name="proxima" value="{{ proxima }}">{% endif %}
         <div class="form-grid">
             <div>
                 <label for="{{ form.numero.id_for_label }}">Número</label>
@@ -91,7 +93,7 @@
 
         <div style="display: flex; gap: 12px; margin-top: 20px;">
             <button type="submit" class="btn-primario">Salvar</button>
-            <a href="{% url 'ponto:listar_horarios' %}" class="btn-outline">Cancelar</a>
+            <a href="{% if proxima %}{{ proxima }}{% else %}{% url 'ponto:listar_horarios' %}{% endif %}" class="btn-outline">Cancelar</a>
         </div>
     </form>
 </div>

@@ -32,7 +32,7 @@ from .arquivos import resposta_de_arquivo, resposta_de_arquivo_revalidada, valid
 from .decorators import papel_required
 from .models import (
     Atestado, Usuario, Funcionario, Documento, TipoDocumento, SolicitacaoFerias, AvisoFerias,
-    TermoComodato, ItemCatalogoComodato, SolicitacaoSenha, MENSAGEM_ALTERACAO_RESTRITA,
+    TermoComodato, ItemCatalogoComodato, SolicitacaoSenha, FichaEPI, MENSAGEM_ALTERACAO_RESTRITA,
 )
 from .perfis import TIPO_TERCEIRO, perfil_de_acesso, usuario_de
 from .pwa_views import desvincular_push_da_sessao
@@ -774,10 +774,12 @@ def detalhe_funcionario_view(request, funcionario_id):
 
     avancar_status_por_documentos(funcionario)
 
-    return render(request, 'funcionarios/rh/detalhe_funcionario.html', _contexto_detalhe_funcionario(funcionario))
+    return render(
+        request, 'funcionarios/rh/detalhe_funcionario.html', _contexto_detalhe_funcionario(funcionario, usuario),
+    )
 
 
-def _contexto_detalhe_funcionario(funcionario, dados_form=None):
+def _contexto_detalhe_funcionario(funcionario, usuario, dados_form=None):
     documentos = funcionario.documentos.all().order_by('-data_upload')
 
     tipos_obrigatorios = funcionario.tipos_documentos_obrigatorios()
@@ -814,6 +816,7 @@ def _contexto_detalhe_funcionario(funcionario, dados_form=None):
         'comodatos': funcionario.comodatos.exclude(arquivo_assinado='').exclude(arquivo_assinado__isnull=True)
             .exclude(status='aguardando_assinatura')
             .prefetch_related('itens__item_catalogo').order_by('-gerado_em'),
+        'motivo_nao_inativa': usuario.motivo_para_nao_inativar(funcionario),
     }
 
 
@@ -844,7 +847,7 @@ def editar_dados_funcionario_view(request, funcionario_id):
             funcionario.refresh_from_db()  # o form inválido já mexeu na instância
             return render(
                 request, 'funcionarios/rh/detalhe_funcionario.html',
-                _contexto_detalhe_funcionario(funcionario, dados_form=form),
+                _contexto_detalhe_funcionario(funcionario, usuario, dados_form=form),
             )
 
     return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
@@ -1027,6 +1030,74 @@ def alternar_seguranca_trabalho_view(request, funcionario_id):
         messages.success(request, f'{funcionario.nome} agora tem o perfil de Segurança do Trabalho.')
     else:
         messages.success(request, f'Perfil de Segurança do Trabalho removido de {funcionario.nome}.')
+
+    return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
+
+
+def _pendencias_de_devolucao(funcionario):
+    """O que quem foi inativado ainda tem da empresa -- lembrete para o RH cobrar a devolução."""
+    pendencias = []
+    if FichaEPI.com_devolucao_pendente().filter(funcionario=funcionario).exists():
+        pendencias.append('EPI')
+    if funcionario.comodatos.filter(status__in=('ativo', 'devolvido_parcial')).exists():
+        pendencias.append('item de comodato')
+    return pendencias
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def inativar_funcionario_view(request, funcionario_id):
+    """
+    Desligamento: o RH/DP inativa quem saiu da empresa. O status 'inativo' faz
+    o resto, como já fazia na importação da planilha: a pessoa não entra mais
+    no sistema e cai da sessão aberta (`perfis.acesso_encerrado`), sai do
+    relógio na próxima sincronização (`ponto.services.enfileirar_sincronizacao`),
+    dos fechamentos de folha novos, do espelho por setor e dos avisos no
+    celular. O histórico (ponto, folha, documentos) continua na ficha.
+    """
+    usuario = request.user.usuario
+    funcionario = get_object_or_404(Funcionario, id=funcionario_id)
+
+    motivo = usuario.motivo_para_nao_inativar(funcionario)
+    if motivo:
+        messages.error(request, motivo)
+    elif funcionario.status == 'inativo':
+        messages.info(request, f'{funcionario.nome} já está inativo.')
+    else:
+        funcionario.status = 'inativo'
+        funcionario.save(update_fields=['status'])
+        messages.success(
+            request,
+            f'{funcionario.nome} inativado. Não entra mais no sistema e sai do relógio na próxima sincronização.',
+        )
+        pendencias = _pendencias_de_devolucao(funcionario)
+        if pendencias:
+            messages.warning(request, f'{funcionario.primeiro_nome} ainda tem {" e ".join(pendencias)} a devolver.')
+
+    return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def reativar_funcionario_view(request, funcionario_id):
+    """Desfaz o desligamento (inativação por engano, recontratação): volta a ativo, com a senha que tinha."""
+    usuario = request.user.usuario
+    funcionario = get_object_or_404(Funcionario, id=funcionario_id)
+
+    motivo = usuario.motivo_para_nao_inativar(funcionario)
+    if motivo:
+        messages.error(request, motivo)
+    elif funcionario.status != 'inativo':
+        messages.info(request, f'{funcionario.nome} já está ativo.')
+    else:
+        funcionario.status = 'ativo'
+        funcionario.save(update_fields=['status'])
+        messages.success(
+            request,
+            f'{funcionario.nome} reativado. Volta a entrar no sistema e é cadastrado no relógio na próxima sincronização.',
+        )
 
     return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
 

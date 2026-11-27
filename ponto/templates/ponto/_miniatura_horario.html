@@ -1,0 +1,439 @@
+{% load rh_icons %}
+{% comment %}
+Duas janelas da tela Espelho e cálculo (cartão "Jornada de ..."):
+
+- Miniatura do horário: a grade segunda a domingo de um horário (como a do
+  Secullum), para conferir se a pessoa está na escala certa. Abre pelo botão
+  com `data-ver-horario="<id>"` (o da jornada) ou `data-ver-horario-do-select`
+  (o escolhido em "Nova jornada"). Os dados vêm de `miniaturas` (JSON), montado
+  em ponto/miniatura_horario.py.
+- Novo horário (só DP/RH, `pode_criar_horario`): a mesma grade, para digitar.
+  Posta em ponto:cadastrar_horario com `proxima`, que volta para cá com o
+  horário criado já escolhido em "Nova jornada".
+{% endcomment %}
+{{ miniaturas|json_script:"miniaturas-horarios" }}
+
+<div class="modal-backdrop modal-horario" id="modal-miniatura" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-miniatura-titulo">
+        <div class="modal__header">
+            <h2 class="modal__title" id="modal-miniatura-titulo">Miniatura do horário</h2>
+            <button type="button" class="modal__close btn-fechar-modal" data-fechar-modal aria-label="Fechar">{% icon 'x' %}</button>
+        </div>
+        <p class="miniatura-horario__nome">
+            <strong data-miniatura-nome></strong>
+            <span class="badge-status badge-status--inativo" data-miniatura-12x36 hidden>12x36</span>
+        </p>
+        <p class="espelho-ajuda" data-miniatura-contexto></p>
+        <div class="table-responsive">
+            <table class="tabela-compacta miniatura-horario">
+                <thead>
+                    <tr>
+                        <th>Dia</th>
+                        <th>Ent. 1</th><th>Saí. 1</th>
+                        <th>Ent. 2</th><th>Saí. 2</th>
+                        <th>Ent. 3</th><th>Saí. 3</th>
+                        <th title="Horas previstas no dia: a soma dos pares, a mesma conta do espelho.">Horas</th>
+                    </tr>
+                </thead>
+                <tbody data-miniatura-dias></tbody>
+            </table>
+        </div>
+        <p class="espelho-ajuda" data-miniatura-rodape></p>
+        <div class="modal__footer">
+            {% if pode_criar_horario %}
+            <button type="button" class="btn-outline" data-criar-a-partir title="Abre um horário novo com estes mesmos horários, para mudar só o que for diferente.">{% icon 'copy' %} Criar horário a partir deste</button>
+            {% endif %}
+            <button type="button" class="btn-primario" data-fechar-modal>Fechar</button>
+        </div>
+    </div>
+</div>
+
+{% if pode_criar_horario and novo_horario_form %}
+<div class="modal-backdrop modal-horario" id="modal-novo-horario" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-novo-horario-titulo">
+        <div class="modal__header">
+            <h2 class="modal__title" id="modal-novo-horario-titulo">Novo horário</h2>
+            <button type="button" class="modal__close btn-fechar-modal" data-fechar-modal aria-label="Fechar">{% icon 'x' %}</button>
+        </div>
+        <form method="post" action="{% url 'ponto:cadastrar_horario' %}" data-novo-horario-form novalidate>
+            {% csrf_token %}
+            <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+            {{ novo_horario_grade.management_form }}
+
+            <p class="espelho-ajuda" data-novo-horario-origem hidden></p>
+            <div class="form-grid novo-horario__campos">
+                <div>
+                    <label for="{{ novo_horario_form.numero.id_for_label }}">Número</label>
+                    {{ novo_horario_form.numero }}
+                </div>
+                <div>
+                    <label for="{{ novo_horario_form.nome.id_for_label }}">Nome</label>
+                    {{ novo_horario_form.nome }}
+                </div>
+            </div>
+            <div class="novo-horario__opcoes">
+                <label>{{ novo_horario_form.eh_12x36 }} É 12x36</label>
+                <label>{{ novo_horario_form.considerar_feriados }} Considerar feriados</label>
+                <label>{{ novo_horario_form.separar_normais_noturnas }} Separar horas normais noturnas</label>
+            </div>
+
+            <div class="table-responsive">
+                <table class="tabela-compacta miniatura-horario">
+                    <thead>
+                        <tr>
+                            <th>Dia</th>
+                            <th>Ent. 1</th><th>Saí. 1</th>
+                            <th>Ent. 2</th><th>Saí. 2</th>
+                            <th>Ent. 3</th><th>Saí. 3</th>
+                            <th>Horas</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for dia in novo_horario_grade.dias %}
+                        <tr data-dia-novo-horario>
+                            <td class="miniatura-horario__dia">{{ dia.sigla }}{{ dia.dia_semana }}</td>
+                            {% for campo in dia.campos %}
+                            <td><input type="text" class="miniatura-horario__hora" name="{{ campo.nome }}" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="--:--" aria-label="{{ campo.rotulo }}"></td>
+                            {% endfor %}
+                            <td class="miniatura-horario__horas" data-horas-do-dia></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="novo-horario__ajuda">
+                <button type="button" class="btn-outline btn-sm" data-repetir-segunda>{% icon 'copy' %} <span data-repetir-segunda-rotulo>Repetir segunda de terça a sexta</span></button>
+                <span class="espelho-ajuda">Digite só os números (0700 vira 07:00). Dia sem expediente fica em branco. <strong data-total-semana></strong></span>
+            </div>
+
+            <div class="alert alert--aviso alert--com-acao novo-horario__alerta" data-horario-igual hidden>
+                {% icon 'alert-triangle' %}
+                <span>
+                    <span data-horario-igual-texto></span>
+                    <button type="button" class="btn-outline btn-sm" data-usar-horario-igual></button>
+                </span>
+            </div>
+            <div class="alert alert--erro novo-horario__alerta novo-horario__erros" data-novo-horario-erro hidden role="alert"></div>
+
+            <div class="modal__footer">
+                <button type="button" class="btn-outline" data-fechar-modal>Cancelar</button>
+                <button type="submit" class="btn-primario">{% icon 'check-circle' %} Salvar horário</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var dados = JSON.parse(document.getElementById('miniaturas-horarios').textContent);
+    var porId = {};
+    dados.forEach(function (horario) { porId[String(horario.id)] = horario; });
+
+    var modalMiniatura = document.getElementById('modal-miniatura');
+    var modalNovo = document.getElementById('modal-novo-horario');
+    var selectJornada = document.querySelector('[data-jornada-form] select[name="horario"]');
+    var mostrado = null;  // horário aberto na miniatura
+
+    var doisDigitos = function (n) { return (n < 10 ? '0' : '') + n; };
+    var hhmm = function (segundos) {
+        var minutos = Math.round(segundos / 60);
+        return doisDigitos(Math.floor(minutos / 60)) + ':' + doisDigitos(minutos % 60);
+    };
+    var celula = function (texto, classe) {
+        var td = document.createElement('td');
+        td.textContent = texto;
+        if (classe) td.className = classe;
+        return td;
+    };
+
+    // Abrir/fechar: Esc e clique fora fecham a janela de cima.
+    var abrir = function (modal) { modal.hidden = false; };
+    var fechar = function (modal) { modal.hidden = true; };
+    [modalMiniatura, modalNovo].forEach(function (modal) {
+        if (!modal) return;
+        modal.addEventListener('click', function (evento) {
+            if (evento.target === modal || evento.target.closest('[data-fechar-modal]')) fechar(modal);
+        });
+    });
+    document.addEventListener('keydown', function (evento) {
+        if (evento.key !== 'Escape') return;
+        if (modalNovo && !modalNovo.hidden) fechar(modalNovo);
+        else if (!modalMiniatura.hidden) fechar(modalMiniatura);
+    });
+
+    // ---- Miniatura ----
+    // O horário mais comum entre os dias trabalhados; o que foge dele fica em
+    // destaque (ex.: a saída 16:00 de sexta num horário que sai 17:00 de segunda a quinta).
+    var padraoDosDias = function (dias) {
+        var contagem = {}, melhor = null;
+        dias.forEach(function (dia) {
+            if (!dia.horas.some(Boolean)) return;
+            var chave = dia.horas.join('|');
+            contagem[chave] = (contagem[chave] || 0) + 1;
+            if (melhor === null || contagem[chave] > contagem[melhor]) melhor = chave;
+        });
+        return melhor === null ? null : melhor.split('|');
+    };
+
+    var mostrarMiniatura = function (horario, contexto) {
+        mostrado = horario;
+        modalMiniatura.querySelector('[data-miniatura-nome]').textContent = horario.titulo;
+        modalMiniatura.querySelector('[data-miniatura-12x36]').hidden = !horario.eh_12x36;
+        var campoContexto = modalMiniatura.querySelector('[data-miniatura-contexto]');
+        campoContexto.textContent = contexto || '';
+        campoContexto.hidden = !contexto;
+
+        var padrao = padraoDosDias(horario.dias);
+        var segundosPadrao = null;
+        horario.dias.forEach(function (dia) {
+            if (padrao && dia.horas.join('|') === padrao.join('|')) segundosPadrao = dia.segundos;
+        });
+        var algumDiferente = false;
+        var corpo = modalMiniatura.querySelector('[data-miniatura-dias]');
+        corpo.innerHTML = '';
+        horario.dias.forEach(function (dia) {
+            var folga = !dia.horas.some(Boolean);
+            var linha = document.createElement('tr');
+            if (folga) linha.className = 'miniatura-horario__folga';
+            linha.appendChild(celula(dia.sigla, 'miniatura-horario__dia'));
+            dia.horas.forEach(function (hora, i) {
+                var diferente = Boolean(hora) && hora !== padrao[i];
+                algumDiferente = algumDiferente || diferente;
+                linha.appendChild(celula(hora, diferente ? 'miniatura-horario__diferente' : ''));
+            });
+            linha.appendChild(celula(
+                folga ? 'Folga' : hhmm(dia.segundos),
+                'miniatura-horario__horas' + (!folga && dia.segundos !== segundosPadrao ? ' miniatura-horario__diferente' : '')
+            ));
+            corpo.appendChild(linha);
+        });
+
+        var rodape = [];
+        if (horario.eh_12x36) {
+            rodape.push('12x36: a pessoa trabalha dia sim, dia não. A tabela mostra o turno do dia trabalhado; quais dias são de trabalho vem da data da jornada.');
+        } else {
+            rodape.push('Total na semana: ' + hhmm(horario.segundos_semana) + '.');
+        }
+        if (algumDiferente) rodape.push('Em destaque, o que é diferente dos outros dias.');
+        modalMiniatura.querySelector('[data-miniatura-rodape]').textContent = rodape.join(' ');
+        abrir(modalMiniatura);
+    };
+
+    document.querySelectorAll('[data-ver-horario]').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            var horario = porId[botao.dataset.verHorario];
+            if (horario) mostrarMiniatura(horario, botao.dataset.verHorarioContexto);
+        });
+    });
+    document.querySelectorAll('[data-ver-horario-do-select]').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            var horario = selectJornada && porId[selectJornada.value];
+            if (horario) {
+                mostrarMiniatura(horario, 'Horário escolhido em "Nova jornada" (ainda não definido para a pessoa).');
+            } else if (selectJornada) {
+                selectJornada.focus();
+            }
+        });
+    });
+
+    // ---- Novo horário ----
+    if (!modalNovo) return;
+    var form = modalNovo.querySelector('[data-novo-horario-form]');
+    var linhas = Array.prototype.slice.call(form.querySelectorAll('[data-dia-novo-horario]'));
+    var caixasDa = function (linha) { return Array.prototype.slice.call(linha.querySelectorAll('.miniatura-horario__hora')); };
+    var todasAsCaixas = Array.prototype.slice.call(form.querySelectorAll('.miniatura-horario__hora'));
+    var campo12x36 = form.querySelector('input[name="eh_12x36"]');
+    var camposFlag = ['eh_12x36', 'considerar_feriados', 'separar_normais_noturnas'].map(function (nome) {
+        return form.querySelector('input[name="' + nome + '"]');
+    });
+    var avisoIgual = form.querySelector('[data-horario-igual]');
+    var botaoUsarIgual = form.querySelector('[data-usar-horario-igual]');
+    var caixaErro = form.querySelector('[data-novo-horario-erro]');
+    var horarioIgual = null;
+
+    // Mesmo jeito de digitar do espelho: "700" e "0700" viram 07:00; "7" vira 07:00.
+    var formatar = function (texto) {
+        var limpo = texto.trim();
+        var m = limpo.match(/^(\d{1,2}):?(\d{2})$/) || limpo.match(/^(\d{1,2})()$/);
+        if (!m) return limpo;
+        return doisDigitos(Number(m[1])) + ':' + (m[2] || '00');
+    };
+    var valida = function (texto) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(texto); };
+    var minutos = function (texto) { return Number(texto.slice(0, 2)) * 60 + Number(texto.slice(3)); };
+
+    // Igual a `_segundos_esperados` do cálculo: soma dos pares completos, e a
+    // saída "antes" da entrada é no dia seguinte (turno da noite).
+    var minutosDoDia = function (horas) {
+        var total = 0;
+        for (var i = 0; i < 6; i += 2) {
+            if (valida(horas[i]) && valida(horas[i + 1])) {
+                var diferenca = minutos(horas[i + 1]) - minutos(horas[i]);
+                total += diferenca < 0 ? diferenca + 1440 : diferenca;
+            }
+        }
+        return total;
+    };
+    // Igual a `turnos.duracao_do_turno`: da primeira entrada à última saída.
+    var duracaoDoTurno = function (horas) {
+        var preenchidas = horas.filter(valida).map(minutos);
+        var atual = preenchidas[0], duracao = 0;
+        for (var i = 1; i < preenchidas.length; i++) {
+            var passo = preenchidas[i] - atual;
+            if (passo < 0) passo += 1440;
+            duracao += passo;
+            atual = preenchidas[i];
+        }
+        return duracao;
+    };
+
+    var gradeAtual = function () {
+        return linhas.map(function (linha) {
+            return caixasDa(linha).map(function (caixa) { return formatar(caixa.value); });
+        });
+    };
+
+    var atualizar = function () {
+        var grade = gradeAtual();
+        var totalSemana = 0;
+        linhas.forEach(function (linha, i) {
+            var minutosHoje = minutosDoDia(grade[i]);
+            totalSemana += minutosHoje;
+            linha.querySelector('[data-horas-do-dia]').textContent = grade[i].some(Boolean) ? hhmm(minutosHoje * 60) : '';
+        });
+        var eh12x36 = campo12x36 && campo12x36.checked;
+        form.querySelector('[data-total-semana]').textContent = eh12x36 || !totalSemana ? '' : 'Total na semana: ' + hhmm(totalSemana * 60) + '.';
+        form.querySelector('[data-repetir-segunda-rotulo]').textContent = eh12x36
+            ? 'Repetir segunda em todos os dias'
+            : 'Repetir segunda de terça a sexta';
+
+        // Já existe um horário igual (mesmos horários nos 7 dias e as mesmas opções)?
+        var assinatura = JSON.stringify([grade, camposFlag.map(function (c) { return Boolean(c && c.checked); })]);
+        var iguais = grade.some(function (dia) { return dia.some(Boolean); }) ? dados.filter(function (horario) {
+            return JSON.stringify([
+                horario.dias.map(function (dia) { return dia.horas; }),
+                [horario.eh_12x36, horario.considerar_feriados, horario.separar_normais_noturnas],
+            ]) === assinatura;
+        }) : [];
+        horarioIgual = iguais[0] || null;
+        avisoIgual.hidden = !horarioIgual;
+        if (horarioIgual) {
+            form.querySelector('[data-horario-igual-texto]').textContent =
+                'Já existe um horário igual: ' + iguais.map(function (h) { return h.titulo; }).join('; ') +
+                '. Em vez de criar outro, você pode usá-lo na jornada.';
+            botaoUsarIgual.textContent = 'Usar o ' + horarioIgual.numero;
+        }
+    };
+
+    var limparErros = function () {
+        caixaErro.hidden = true;
+        todasAsCaixas.forEach(function (caixa) { caixa.classList.remove('miniatura-horario__hora--erro'); });
+    };
+
+    todasAsCaixas.forEach(function (caixa, i) {
+        caixa.addEventListener('input', atualizar);
+        caixa.addEventListener('blur', function () { caixa.value = formatar(caixa.value); atualizar(); });
+        // Enter vai para a próxima caixa em vez de salvar sem querer.
+        caixa.addEventListener('keydown', function (evento) {
+            if (evento.key !== 'Enter') return;
+            evento.preventDefault();
+            if (todasAsCaixas[i + 1]) todasAsCaixas[i + 1].focus();
+        });
+    });
+    camposFlag.forEach(function (campo) { if (campo) campo.addEventListener('change', atualizar); });
+
+    form.querySelector('[data-repetir-segunda]').addEventListener('click', function () {
+        var segunda = caixasDa(linhas[0]).map(function (caixa) { return formatar(caixa.value); });
+        var ate = campo12x36 && campo12x36.checked ? linhas.length : 5;
+        for (var i = 1; i < ate; i++) {
+            caixasDa(linhas[i]).forEach(function (caixa, j) { caixa.value = segunda[j]; });
+        }
+        limparErros();
+        atualizar();
+    });
+
+    botaoUsarIgual.addEventListener('click', function () {
+        if (!horarioIgual || !selectJornada) return;
+        selectJornada.value = String(horarioIgual.id);
+        selectJornada.dispatchEvent(new Event('change'));
+        fechar(modalNovo);
+        var data = selectJornada.form.querySelector('input[name="data_inicio"][type="date"]');
+        (data || selectJornada).focus();
+    });
+
+    var preencher = function (horario) {
+        linhas.forEach(function (linha, i) {
+            caixasDa(linha).forEach(function (caixa, j) { caixa.value = horario ? horario.dias[i].horas[j] : ''; });
+        });
+        if (horario) {
+            camposFlag[0].checked = horario.eh_12x36;
+            camposFlag[1].checked = horario.considerar_feriados;
+            camposFlag[2].checked = horario.separar_normais_noturnas;
+        }
+        var origem = form.querySelector('[data-novo-horario-origem]');
+        origem.hidden = !horario;
+        origem.textContent = horario ? 'Copiado do horário ' + horario.titulo + ': mude só o que for diferente e dê um nome que ajude a achá-lo.' : '';
+        limparErros();
+        atualizar();
+    };
+
+    document.querySelectorAll('[data-novo-horario]').forEach(function (botao) {
+        botao.addEventListener('click', function () {
+            abrir(modalNovo);
+            todasAsCaixas[0].focus();
+        });
+    });
+    var botaoCriarAPartir = modalMiniatura.querySelector('[data-criar-a-partir]');
+    if (botaoCriarAPartir) {
+        botaoCriarAPartir.addEventListener('click', function () {
+            if (!mostrado) return;
+            preencher(mostrado);
+            fechar(modalMiniatura);
+            abrir(modalNovo);
+            form.querySelector('input[name="nome"]').focus();
+        });
+    }
+
+    // Confere antes de enviar o que o servidor recusaria; o servidor confere de novo.
+    form.addEventListener('submit', function (evento) {
+        limparErros();
+        todasAsCaixas.forEach(function (caixa) { caixa.value = formatar(caixa.value); });
+        var erros = [];
+        var marcar = function (caixa) { caixa.classList.add('miniatura-horario__hora--erro'); };
+        if (!form.querySelector('input[name="numero"]').value.trim()) erros.push('Informe o número do horário.');
+        linhas.forEach(function (linha) {
+            var nomeDia = linha.querySelector('.miniatura-horario__dia').textContent.trim();
+            var caixas = caixasDa(linha);
+            var invalidas = caixas.filter(function (caixa) { return caixa.value && !valida(caixa.value); });
+            if (invalidas.length) {
+                invalidas.forEach(marcar);
+                erros.push(nomeDia + ': horário inválido (' + invalidas.map(function (c) { return c.value; }).join(', ') + '). Use hh:mm, de 00:00 a 23:59.');
+                return;
+            }
+            for (var i = 0; i < 6; i += 2) {
+                if (Boolean(caixas[i].value) !== Boolean(caixas[i + 1].value)) {
+                    marcar(caixas[i].value ? caixas[i + 1] : caixas[i]);
+                    erros.push(nomeDia + ': o ' + (i / 2 + 1) + 'º par está incompleto (falta a ' + (caixas[i].value ? 'saída' : 'entrada') + ').');
+                }
+            }
+            var duracao = duracaoDoTurno(caixas.map(function (c) { return c.value; }));
+            if (duracao > 16 * 60) {
+                caixas.forEach(function (caixa) { if (caixa.value) marcar(caixa); });
+                erros.push(nomeDia + ': da primeira entrada à última saída dá ' + hhmm(duracao * 60).replace(':', 'h') + '. Confira se alguma saída ficou antes da entrada.');
+            }
+        });
+        if (erros.length) {
+            evento.preventDefault();
+            caixaErro.innerHTML = '';
+            erros.forEach(function (erro) {
+                var linha = document.createElement('div');
+                linha.textContent = erro;
+                caixaErro.appendChild(linha);
+            });
+            caixaErro.hidden = false;
+        }
+    });
+
+    atualizar();
+});
+</script>

@@ -2372,3 +2372,51 @@ form .login-campo input#password { padding-right: 46px; }
 .espelho-salvar { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .espelho-salvar__acoes { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
 .espelho-salvar__acoes input[name="motivo"] { flex: 0 1 320px; min-width: 0; }
+
+/* ---------- Miniatura do horário e Novo horário (ponto/templates/ponto/_miniatura_horario.html) ---------- */
+
+.jornada-vigente { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.campo-com-botao { display: flex; gap: 8px; }
+.campo-com-botao select { flex: 1; min-width: 0; }
+.campo-com-botao .btn-outline { padding: 0 14px; }
+
+.modal-backdrop.modal-horario .modal {
+    max-width: 760px;
+    max-height: calc(100vh - 40px);
+    overflow-y: auto;
+}
+.miniatura-horario__nome { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 2px; }
+/* O display de .badge-status e .espelho-ajuda venceria o atributo hidden. */
+.modal-horario .badge-status[hidden], .modal-horario .espelho-ajuda[hidden] { display: none; }
+
+.miniatura-horario td { font-variant-numeric: tabular-nums; text-align: center; }
+.miniatura-horario th { text-align: center; }
+.miniatura-horario th:first-child, .miniatura-horario .miniatura-horario__dia { text-align: left; }
+.miniatura-horario .miniatura-horario__dia { font-weight: 700; }
+.miniatura-horario .miniatura-horario__horas { color: var(--color-text-muted); }
+.miniatura-horario__folga td { background-color: var(--color-neutral-bg); }
+.miniatura-horario .miniatura-horario__diferente { color: var(--color-accent-dark); font-weight: 700; background-color: var(--color-pending-bg); }
+.miniatura-horario tbody tr:hover { background-color: transparent; }
+
+/* Mais específico que `form input[type="text"]`, que deixaria cada caixa com 100% da célula. */
+.miniatura-horario .miniatura-horario__hora {
+    width: 4.4em; padding: 4px; font: inherit; text-align: center;
+    border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface);
+}
+.miniatura-horario .miniatura-horario__hora:focus { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 2px rgba(74, 122, 87, 0.18); }
+.miniatura-horario .miniatura-horario__hora--erro { border-color: var(--color-error); background: var(--color-error-bg); }
+.modal-horario form .miniatura-horario td { padding: 4px 6px; }
+
+.novo-horario__campos { margin-bottom: 10px; }
+.novo-horario__opcoes { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 12px; }
+.novo-horario__opcoes label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; color: var(--color-text); }
+.novo-horario__ajuda { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
+.novo-horario__ajuda .espelho-ajuda { margin: 0; }
+.novo-horario__alerta { margin: 12px 0 0; }
+.novo-horario__alerta.alert--com-acao { flex-wrap: nowrap; }
+.novo-horario__alerta.alert--com-acao > span { flex: 1; }
+.novo-horario__erros { flex-direction: column; gap: 4px; }
+
+@media (max-width: 640px) {
+    .novo-horario__campos { grid-template-columns: 1fr; }
+}

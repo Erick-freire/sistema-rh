@@ -1,6 +1,7 @@
 import re
 from datetime import date, timedelta
 from functools import wraps
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -20,7 +21,7 @@ from funcionarios.forms import TIPOS_DE_JUSTIFICATIVA, AtestadoForm
 from funcionarios.models import MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.perfis import usuario_de
 
-from . import edicao_espelho, espelho_pdf, services
+from . import edicao_espelho, espelho_pdf, miniatura_horario, services
 from .calculos import MAX_PARES_EXIBIDOS, calcular_periodo, situacao_do_dia, valores_do_periodo
 from .forms import (
     AjustarMarcacaoForm, DIAS_SEMANA_INICIAIS, EquipamentoForm, ExportarEspelhoForm, FeriadoForm,
@@ -284,9 +285,25 @@ def listar_horarios_view(request):
     return render(request, 'ponto/listar_horarios.html', {'horarios': horarios, 'feriados': feriados})
 
 
+def _com_parametro(url, nome, valor):
+    """`url` com o parâmetro `nome` trocado (ou acrescentado) para `valor`."""
+    partes = urlsplit(url)
+    parametros = [(chave, v) for chave, v in parse_qsl(partes.query, keep_blank_values=True) if chave != nome]
+    parametros.append((nome, str(valor)))
+    return urlunsplit(partes._replace(query=urlencode(parametros)))
+
+
 @login_required
 @papel_required('rh', 'dp')
 def cadastrar_horario_view(request):
+    # A janela "Novo horário" do Espelho e cálculo também posta aqui, com
+    # `proxima`: salvo, volta para o espelho com o horário novo já escolhido em
+    # "Nova jornada". Com erro, cai nesta página (com o que foi digitado) e,
+    # corrigido, volta para lá do mesmo jeito.
+    proxima = request.POST.get('proxima') or request.GET.get('proxima')
+    if not (proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure())):
+        proxima = None
+
     if request.method == 'POST':
         form = HorarioForm(request.POST)
         formset = HorarioDiaFormSet(request.POST, instance=form.instance)
@@ -295,14 +312,20 @@ def cadastrar_horario_view(request):
                 horario = form.save()
                 formset.instance = horario
                 formset.save()
-            messages.success(request, f'Horário {horario.numero} cadastrado com sucesso.')
+                if not horario.nome:
+                    horario.nome = miniatura_horario.nome_padrao(horario)
+                    horario.save(update_fields=['nome'])
+            messages.success(request, f'Horário {horario} cadastrado com sucesso.')
+            if proxima:
+                return redirect(_com_parametro(proxima, 'novo_horario', horario.id))
             return redirect('ponto:listar_horarios')
     else:
-        form = HorarioForm()
+        form = HorarioForm(initial={'numero': miniatura_horario.proximo_numero()})
         formset = HorarioDiaFormSet(initial=DIAS_SEMANA_INICIAIS)
 
     return render(request, 'ponto/form_horario.html', {
         'form': form, 'formset': formset, 'horario': None, 'dias_com_forms': _dias_com_forms(formset),
+        'proxima': proxima,
     })
 
 
@@ -482,6 +505,41 @@ def listar_calculo_view(request):
         for item in resultado['totais']['trocas_de_dia']:
             item['troca'].lancado_por_nome = _nome_de_quem_lancou(item['troca'].lancado_por)
 
+    # Miniatura do horário (Seg a Dom) da jornada e de qualquer horário escolhido
+    # em "Nova jornada", e a janela "Novo horário" (cadastrar horário é do DP/RH,
+    # como em Horários e Feriados). Voltando dela, o horário criado já vem
+    # escolhido em "Nova jornada" (`novo_horario`).
+    miniaturas = []
+    novo_horario = None
+    novo_horario_form = None
+    novo_horario_grade = None
+    pode_criar_horario = usuario.eh_dp_ou_rh()
+    if funcionario:
+        miniaturas = miniatura_horario.miniaturas()
+        novo_horario_id = request.GET.get('novo_horario') or ''
+        if re.fullmatch(r'[0-9]{1,9}', novo_horario_id):
+            novo_horario = Horario.objects.filter(id=novo_horario_id).first()
+        if pode_criar_horario:
+            novo_horario_form = HorarioForm(
+                initial={'numero': miniatura_horario.proximo_numero()}, auto_id='novo_horario_%s',
+            )
+            formset = HorarioDiaFormSet(initial=DIAS_SEMANA_INICIAIS)
+            novo_horario_grade = {
+                'management_form': formset.management_form,
+                'dias': [
+                    {
+                        'nome': nome,
+                        'sigla': nome[:3],
+                        'dia_semana': dia_form['dia_semana'],
+                        'campos': [
+                            {'nome': dia_form[campo].html_name, 'rotulo': f'{rotulo} de {nome.lower()}'}
+                            for campo, rotulo in zip(miniatura_horario.CAMPOS_DO_DIA, miniatura_horario.ROTULOS_DOS_CAMPOS)
+                        ],
+                    }
+                    for nome, dia_form in _dias_com_forms(formset)
+                ],
+            }
+
     # O filtro da tela serve aos dois botões: Calcular (este espelho na tela) e
     # Gerar PDF (o mesmo funcionário, ou o setor inteiro -- ver exportar_espelho_view).
     filtro_form = ExportarEspelhoForm(usuario=usuario, initial={
@@ -512,7 +570,12 @@ def listar_calculo_view(request):
         'resultado': resultado,
         'valores': valores,
         'jornada_vigente': jornada_vigente,
-        'jornada_form': FuncionarioJornadaForm(),
+        'jornada_form': FuncionarioJornadaForm(initial={'horario': novo_horario} if novo_horario else None),
+        'miniaturas': miniaturas,
+        'novo_horario': novo_horario,
+        'pode_criar_horario': pode_criar_horario,
+        'novo_horario_form': novo_horario_form,
+        'novo_horario_grade': novo_horario_grade,
         'atestados': atestados,
         'justificativas_do_periodo': justificativas_do_periodo,
         'atestado_form': AtestadoForm(auto_id='atestado_%s'),  # a jornada também tem `data_inicio`
