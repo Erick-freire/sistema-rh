@@ -310,12 +310,9 @@ class Funcionario(models.Model):
         return periodo['dias_pendentes'] if periodo else None
 
 
-# Quando `Usuario.funcionarios_que_altera` barra a alteração (o próprio DP/RH
-# ou outro DP/RH): a mesma frase no ponto, na folha e na ficha.
-MENSAGEM_ALTERACAO_RESTRITA = (
-    'O ponto, a folha e o cadastro de quem é DP/RH são alterados só pelo gerente do RH. '
-    'Peça a correção a ele.'
-)
+# Quando `Usuario.funcionarios_que_altera` barra a alteração: a mesma frase no
+# ponto, na folha e na ficha.
+MENSAGEM_ALTERACAO_RESTRITA = 'Você não tem permissão para alterar o ponto, a folha ou o cadastro desta pessoa.'
 
 
 class Usuario(models.Model):
@@ -405,27 +402,17 @@ class Usuario(models.Model):
             return self.eh_rh()
         return self.opera(alvo.funcionario)
 
-    def eh_gerente_rh(self):
-        """Gestor com acesso de RH: quem responde pelo RH (ver `funcionarios_que_altera`)."""
-        return self.papel == 'gestor' and self.acesso_rh
-
     def funcionarios_que_altera(self):
         """
         De quem esta conta altera ponto (ajuste, aprovação de pedido, jornada,
-        atestado), linha da folha e cadastro (salário, cargo, setor). Regra do
-        usuário (13/11/2026): o gerente do RH altera a si mesmo e a todos; quem
-        mais é DP/RH não altera a si mesmo nem a outro DP/RH -- pede a correção
-        ao gerente do RH. Fora isso, vale `funcionarios_que_opera`.
+        atestado, compensação, justificativas), linha da folha e cadastro
+        (salário, cargo, setor, inativação). Hoje é quem ela opera: DP/RH altera
+        a si mesmo e a outro DP/RH. A regra de 13/11/2026 (só o gerente do RH
+        alterava quem é DP/RH) foi desfeita a pedido do usuário em 03/12/2026.
+        Ver não é alterar: as telas que alteram filtram por aqui, não por
+        `funcionarios_que_opera`.
         """
-        operados = self.funcionarios_que_opera()
-        if self.eh_gerente_rh():
-            return operados
-        dp_rh = (
-            Usuario.objects.filter(models.Q(papel__in=('dp', 'rh')) | models.Q(acesso_rh=True))
-            .exclude(papel='gestor', acesso_rh=True)
-            .values('funcionario_id')
-        )
-        return operados.exclude(id=self.funcionario_id).exclude(id__in=dp_rh)
+        return self.funcionarios_que_opera()
 
     def pode_alterar_ponto_e_folha_de(self, funcionario):
         return self.funcionarios_que_altera().filter(id=funcionario.id).exists()
@@ -433,9 +420,8 @@ class Usuario(models.Model):
     def motivo_para_nao_inativar(self, funcionario):
         """
         '' se esta conta inativa/reativa `funcionario` (desligamento); senão, o porquê.
-        Só DP/RH, e com a regra de quem altera o cadastro (`funcionarios_que_altera`:
-        DP/RH não mexe em si nem em outro DP/RH, pede ao gerente do RH). Ninguém
-        inativa a si mesmo -- cairia do sistema no meio da ação. A conta de
+        Só DP/RH, e com a regra de quem altera o cadastro (`funcionarios_que_altera`).
+        Ninguém inativa a si mesmo -- cairia do sistema no meio da ação. A conta de
         administrador do sistema também fica de fora: inativada, a TI perderia
         o /admin/ e a configuração dos relógios; quem a inativa é a própria TI, no /admin/.
         """
@@ -815,6 +801,8 @@ class FichaEPI(models.Model):
         ('devolvido_total', 'Devolvido integralmente'),
         ('devolvido_parcial', 'Devolvido parcialmente'),
     ]
+    # O colaborador já devolveu a ficha assinada (validada ou não).
+    STATUS_ASSINADA = ('em_validacao', 'ativo', 'devolvido_total', 'devolvido_parcial')
 
     funcionario = models.ForeignKey(Funcionario, on_delete=models.PROTECT, related_name='fichas_epi')
     # Não se digita: é o dia em que a ficha assinada pelo colaborador é validada.
@@ -861,9 +849,24 @@ class ItemEPI(models.Model):
         help_text='Data em que este EPI deve ser revisado/trocado. Opcional — deixe em branco se não aplicável.'
     )
     devolvido = models.BooleanField(default=False)
+    # Ficha nova gerada em "Troca e devolução" para trocar este EPI vencido.
+    # Quando o colaborador a devolve assinada, este item sai do aviso de troca;
+    # quando ela é validada, este item sai de uso (devolvido).
+    substituido_por = models.ForeignKey(
+        FichaEPI, on_delete=models.SET_NULL, null=True, blank=True, related_name='itens_substituidos',
+    )
 
     def __str__(self):
         return f'{self.item_catalogo.nome} ({self.quantidade}x)'
+
+    @staticmethod
+    def sem_troca_encaminhada(queryset):
+        """Tira os itens cuja ficha nova o colaborador já devolveu assinada."""
+        return queryset.exclude(substituido_por__status__in=FichaEPI.STATUS_ASSINADA)
+
+    @property
+    def troca_encaminhada(self):
+        return self.substituido_por_id is not None and self.substituido_por.status in FichaEPI.STATUS_ASSINADA
 
     @classmethod
     def com_aviso_de_troca(cls):
@@ -871,10 +874,10 @@ class ItemEPI(models.Model):
 
         Desligado não troca EPI, devolve: esse cai em "Devolução pendente".
         """
-        return cls.objects.filter(
+        return cls.sem_troca_encaminhada(cls.objects.filter(
             item_catalogo__avisar_troca=True, devolvido=False,
             data_vencimento__isnull=False, data_vencimento__lte=timezone.now().date(),
-        ).exclude(ficha__funcionario__status='inativo')
+        ).exclude(ficha__funcionario__status='inativo'))
 
     def texto_aviso_troca(self):
         return f'EPI {self.item_catalogo.nome} do funcionário {self.ficha.funcionario.nome} está vencido.'

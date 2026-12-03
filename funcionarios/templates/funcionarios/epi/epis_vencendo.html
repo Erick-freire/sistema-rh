@@ -13,7 +13,7 @@ Fichas de EPI
 <div class="alert alert--erro" style="flex-direction: column; gap: 4px; margin-bottom: 24px;">
     <strong>{% icon 'bell' %} Troca vencida</strong>
     {% for item in avisos_troca %}
-    <span>{{ item.texto_aviso_troca }}{% if item.data_vencimento != hoje %} Trocar desde {{ item.data_vencimento|date:"d/m/Y" }}.{% else %} Trocar hoje.{% endif %}</span>
+    <span>{{ item.texto_aviso_troca }}{% if item.data_vencimento != hoje %} Trocar desde {{ item.data_vencimento|date:"d/m/Y" }}.{% else %} Trocar hoje.{% endif %}{% if item.substituido_por_id %} Ficha nova enviada, aguardando a assinatura do colaborador.{% endif %}</span>
     {% endfor %}
 </div>
 {% endif %}
@@ -68,6 +68,7 @@ Fichas de EPI
                 <th>Entregue em</th>
                 <th>Trocar em</th>
                 <th>Situação</th>
+                <th aria-label="Ação"></th>
             </tr>
         </thead>
         <tbody>
@@ -91,10 +92,11 @@ Fichas de EPI
                     <span class="badge-status badge-status--pendente">{{ item.dias }} dia{{ item.dias|pluralize }} restante{{ item.dias|pluralize }}</span>
                     {% endif %}
                 </td>
+                <td>{% include 'funcionarios/epi/_acao_troca_vencida.html' %}</td>
             </tr>
             {% empty %}
             <tr>
-                <td colspan="5">Nenhum EPI vencendo nos próximos {{ limite_dias }} dias.</td>
+                <td colspan="6">Nenhum EPI vencendo nos próximos {{ limite_dias }} dias.</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -118,6 +120,7 @@ Fichas de EPI
         {% else %}
         <span class="badge-status badge-status--pendente">{{ item.dias }} dia{{ item.dias|pluralize }} restante{{ item.dias|pluralize }}</span>
         {% endif %}
+        {% include 'funcionarios/epi/_acao_troca_vencida.html' %}
     </div>
     {% empty %}
     <p>Nenhum EPI vencendo nos próximos {{ limite_dias }} dias.</p>

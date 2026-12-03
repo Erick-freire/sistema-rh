@@ -830,7 +830,7 @@ def editar_dados_funcionario_view(request, funcionario_id):
         messages.error(request, 'Você não tem permissão para essa ação.')
         return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
 
-    # Salário, cargo e setor: quem é DP/RH não mexe no próprio nem no de outro DP/RH.
+    # Salário, cargo e setor: segue quem altera o cadastro (`Usuario.funcionarios_que_altera`).
     if not usuario.pode_alterar_ponto_e_folha_de(funcionario):
         messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
         return redirect('detalhe_funcionario', funcionario_id=funcionario.id)

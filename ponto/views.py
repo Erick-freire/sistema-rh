@@ -66,8 +66,8 @@ def _funcionarios_permitidos(request):
 
 def _bloqueio_se_nao_altera(request, funcionario, destino):
     """
-    Ver o ponto não é alterar: quem é DP/RH não ajusta, nem aprova, nem troca a
-    jornada do próprio ponto ou do de outro DP/RH (`Usuario.funcionarios_que_altera`).
+    Quem ajusta, aprova e troca a jornada de um ponto: `Usuario.funcionarios_que_altera`
+    (hoje, quem opera -- DP/RH inclusive o próprio ponto).
     """
     if request.user.usuario.pode_alterar_ponto_e_folha_de(funcionario):
         return None
@@ -1201,8 +1201,7 @@ def ajustes_pendentes_view(request):
         .select_related('funcionario', 'solicitado_por')
         .order_by('criado_em')
     )
-    # O pedido do próprio DP/RH (ou de outro DP/RH) aparece, mas quem analisa é o
-    # gerente do RH (`Usuario.funcionarios_que_altera`).
+    # Quem analisa cada pedido: `Usuario.funcionarios_que_altera`.
     alteraveis = set(
         request.user.usuario.funcionarios_que_altera()
         .filter(id__in=ajustes.values('funcionario_id')).values_list('id', flat=True)

@@ -141,7 +141,7 @@
                     <th scope="row" class="grade-folha__fixa">
                         <div class="grade-folha__nome">
                             <span>{{ item.linha.nome }}</span>
-                            {% if not item.editavel %}<span class="grade-folha__aviso" title="Só o gerente do RH altera esta linha (própria ou de DP/RH).">{% icon 'lock' %}</span>{% endif %}
+                            {% if not item.editavel %}<span class="grade-folha__aviso" title="Você não pode alterar esta linha.">{% icon 'lock' %}</span>{% endif %}
                             <span class="grade-folha__aviso" data-avisos title="{{ item.avisos|join:' ' }}"{% if not item.avisos %} hidden{% endif %}>{% icon 'alert-triangle' %}</span>
                         </div>
                         <div class="grade-folha__id">EMP {{ item.linha.codigo_empresa|default:'—' }} · mat. {{ item.linha.matricula|default:'—' }}</div>

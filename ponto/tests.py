@@ -3349,19 +3349,21 @@ class EdicaoEspelhoTests(TestCase):
         self.assertFalse(AjustePonto.objects.exists())
         self.assertTrue(any('mudaram depois que a tela foi aberta' in m for m in self._mensagens(resposta)))
 
-    def test_quem_nao_altera_nao_ve_caixas_nem_salva(self):
+    def test_dp_edita_o_proprio_espelho(self):
+        # Desde 03/12/2026 quem é DP/RH altera o próprio ponto (`Usuario.funcionarios_que_altera`).
         user = User.objects.create_user(username='dpproprio', password='senha123')
         dp = Usuario.objects.create(user=user, funcionario=self.funcionario, papel='dp')
         self.client.login(username='dpproprio', password='senha123')
-        self.assertFalse(dp.pode_alterar_ponto_e_folha_de(self.funcionario))  # DP não altera o próprio ponto
+        self.assertTrue(dp.pode_alterar_ponto_e_folha_de(self.funcionario))
 
         tela = self.client.get(self.url_espelho)
-        self.client.post(reverse('ponto:salvar_espelho', args=[self.funcionario.id]), {
-            'b_20260803_0': '08:00', 'o_20260803_0': '',
-        })
+        dados = self._form()
+        for indice, horario in enumerate(['08:00', '12:00', '13:00', '17:00']):
+            dados[f'b_20260803_{indice}'] = horario
+        self._salvar(dados)
 
-        self.assertNotContains(tela, 'data-espelho-salvar')
-        self.assertFalse(AjustePonto.objects.exists())
+        self.assertContains(tela, 'data-espelho-salvar')
+        self.assertEqual(AjustePonto.objects.filter(funcionario=self.funcionario, status='aprovado').count(), 4)
 
     def test_gestor_nao_salva_fora_da_equipe(self):
         producao = Setor.objects.create(nome='Produção')
@@ -3448,22 +3450,22 @@ class EdicaoEspelhoSetorTests(TestCase):
         self.assertContains(tela, f'form="espelho-setor-form" class="batida-input" name="f{self.ana.id}_b_20260803_0"')
         self.assertContains(tela, reverse('lancar_atestado', args=[self.ana.id]))  # os forms de Abonar continuam
 
-    def test_pessoa_que_nao_pode_alterar_recusa_tudo(self):
+    def test_dp_do_setor_salva_o_proprio_ponto_junto(self):
         Usuario.objects.create(
             user=User.objects.create_user(username='betodp', password='senha123'), funcionario=self.beto, papel='dp',
         )
-        self.client.login(username='betodp', password='senha123')  # DP não altera o próprio ponto
-        dados = {
-            f'f{self.ana.id}_b_20260803_0': '08:00', f'f{self.ana.id}_o_20260803_0': '',
-            f'f{self.beto.id}_b_20260803_0': '08:00', f'f{self.beto.id}_o_20260803_0': '',
-        }
-
+        self.client.login(username='betodp', password='senha123')  # desde 03/12/2026 DP altera o próprio ponto
         tela = self.client.get(self.url_tela)
+        dados = self._form()
+        for funcionario in (self.ana, self.beto):
+            for indice, horario in enumerate(['08:00', '12:00', '13:00', '17:00']):
+                dados[f'f{funcionario.id}_b_20260803_{indice}'] = horario
+
         self._salvar(dados)
 
-        self.assertNotContains(tela, f'name="f{self.beto.id}_b_20260803_0"')
-        self.assertContains(tela, f'name="f{self.ana.id}_b_20260803_0"')
-        self.assertFalse(AjustePonto.objects.exists())
+        self.assertContains(tela, f'name="f{self.beto.id}_b_20260803_0"')
+        self.assertEqual(AjustePonto.objects.filter(funcionario=self.beto, status='aprovado').count(), 4)
+        self.assertEqual(AjustePonto.objects.filter(funcionario=self.ana, status='aprovado').count(), 4)
 
     def _salvar(self, dados):
         return self.client.post(self.url_salvar, dados)

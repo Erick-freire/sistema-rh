@@ -14,8 +14,8 @@ justificativa em que a pessoa está sendo colocada, ou cujas datas mudaram
 (`PeriodoJustificado.sobrepor`). O que mudou nas outras fica num quadro no topo.
 
 Só DP/RH, como as regras de prêmios: a justificativa vale para a empresa toda.
-Quem é DP/RH não coloca nem muda a si mesmo nem outro DP/RH -- isso é com o
-gerente do RH (`Usuario.funcionarios_que_altera`).
+Quem entra e sai segue quem altera o ponto (`Usuario.funcionarios_que_altera`):
+DP/RH coloca a si mesmo e a outro DP/RH.
 """
 from collections import defaultdict
 from datetime import date
@@ -178,7 +178,7 @@ def justificativa_view(request, justificativa_id):
             if fechados or restritos:
                 # O form fica no fim da página: o aviso no topo diz por que nada mudou.
                 erro = mensagem_folha_fechada(fechados) if fechados else (
-                    'A lista tem quem é DP/RH, e o desconto deles só o gerente do RH muda. Peça a ele.'
+                    'A lista tem quem você não pode alterar.'
                 )
                 form.add_error('tipo', erro)
                 messages.error(request, f'O tipo não mudou. {erro}')
@@ -419,13 +419,12 @@ def excluir_justificativa_view(request, justificativa_id):
             'e não pode ser excluída: o espelho deixaria de bater com a folha enviada.',
         )
         return redirect('folha:justificativa', justificativa_id=justificativa.id)
-    # Quem esta conta não altera (outro DP/RH) não pode sair junto com a exclusão.
+    # Quem esta conta não altera não pode sair junto com a exclusão.
     restritos = justificativa.periodos.exclude(funcionario__in=_alteraveis(request)).count()
     if restritos:
         messages.error(
             request,
-            f'{justificativa.nome} tem {restritos} linha(s) de quem é DP/RH, que só o gerente do RH altera. '
-            'Peça a ele para excluir.',
+            f'{justificativa.nome} tem {restritos} linha(s) de quem você não pode alterar.',
         )
         return redirect('folha:justificativa', justificativa_id=justificativa.id)
     nome = justificativa.nome

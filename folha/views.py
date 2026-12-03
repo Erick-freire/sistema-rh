@@ -198,8 +198,7 @@ def detalhe_fechamento_view(request, fechamento_id):
     pendentes = sum(1 for linha in linhas if linha.ponto_pendente)
     # Enquanto o ponto é calculado, a tela só mostra o progresso (a grade estaria pela metade).
     ultimas = {} if pendentes else _ultimas_alteracoes(linhas)
-    # Linhas que esta conta só vê: a própria e a de outro DP/RH, para quem não
-    # é o gerente do RH (`Usuario.funcionarios_que_altera`).
+    # Linhas que esta conta só vê, sem alterar (`Usuario.funcionarios_que_altera`).
     alteraveis = set(
         request.user.usuario.funcionarios_que_altera()
         .filter(id__in=[linha.funcionario_id for linha in linhas]).values_list('id', flat=True)

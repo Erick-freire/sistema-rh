@@ -7,13 +7,21 @@ Nova Ficha de EPI
 
 {% block conteudo %}
 <h1 class="titulo-com-voltar">
-    <a href="{% url 'listar_fichas_epi' %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
+    <a href="{% if substitui %}{% url 'listar_epis_vencendo' %}{% else %}{% url 'listar_fichas_epi' %}{% endif %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
     Nova Ficha de EPI
 </h1>
 
 <form method="post" id="form-ficha-epi" data-loading-form>
     {% csrf_token %}
     {{ form.non_field_errors }}
+    {% if substitui %}
+    {# Veio de "Troca e devolução": a ficha nova troca este EPI vencido. #}
+    <input type="hidden" name="substitui" value="{{ substitui.id }}">
+    <div class="alert alert--aviso" style="flex-direction: column; gap: 4px;">
+        <strong>Troca do EPI vencido</strong>
+        <span>{{ substitui.item_catalogo }} de {{ substitui.ficha.funcionario.nome }}, trocar desde {{ substitui.data_vencimento|date:"d/m/Y"|default:"—" }}. Confira a quantidade e informe a próxima data de troca. O aviso sai quando o colaborador devolver esta ficha assinada.</span>
+    </div>
+    {% endif %}
 
     <div class="card">
         <h2 style="margin-top: 0;">1. Funcionário</h2>
@@ -64,6 +72,7 @@ Nova Ficha de EPI
 </form>
 
 {{ matriz_por_setor|json_script:"dados-matriz" }}
+{{ substituicao|json_script:"dados-substituicao" }}
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -73,6 +82,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var avisoMatriz = document.getElementById('aviso-matriz');
     var funcionarios = JSON.parse(document.getElementById('dados-funcionarios').textContent);
     var matriz = JSON.parse(document.getElementById('dados-matriz').textContent);
+    var substituicao = JSON.parse(document.getElementById('dados-substituicao').textContent);
     var linhas = Array.prototype.slice.call(document.querySelectorAll('tr.linha-item'));
 
     function campo(linha, sufixo) {
@@ -125,8 +135,14 @@ document.addEventListener('DOMContentLoaded', function () {
     });
     atualizarEtapas();
     {% if not form.is_bound %}
-    // Veio da ficha de EPI do funcionário (?funcionario=): já sugere os EPIs do setor.
-    if (selectFuncionario.value) selectFuncionario.dispatchEvent(new Event('change'));
+    if (substituicao) {
+        // Veio de "Troca e devolução" (?substitui=): só o EPI vencido, não a matriz do setor.
+        campo(linhas[0], '-item_catalogo').value = substituicao.item;
+        campo(linhas[0], '-quantidade').value = substituicao.quantidade;
+    } else if (selectFuncionario.value) {
+        // Veio da ficha de EPI do funcionário (?funcionario=): já sugere os EPIs do setor.
+        selectFuncionario.dispatchEvent(new Event('change'));
+    }
     {% endif %}
 
     // ---------- Remover linha ----------

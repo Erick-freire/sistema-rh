@@ -1,8 +1,9 @@
 """
-Quem é DP/RH não altera o próprio ponto, atestado, jornada, folha e cadastro,
-nem os de outro DP/RH: pede a correção ao gerente do RH (gestor com acesso de
-RH), que altera a si mesmo e a todos (decisão do usuário em 13/11/2026).
-A linha da folha está em `folha.tests.LinhaDeQuemEDpRhTests`.
+Quem altera ponto, atestado, jornada, folha e cadastro: `Usuario.funcionarios_que_altera`.
+A regra de 13/11/2026 (DP/RH não alterava a si nem outro DP/RH; só o gerente do
+RH) foi desfeita a pedido do usuário em 03/12/2026: DP/RH altera a si mesmo e a
+todos, e o gestor comum, a equipe. A linha da folha está em
+`folha.tests.LinhaDeQuemEDpRhTests`.
 """
 from datetime import date, time
 from decimal import Decimal
@@ -12,12 +13,12 @@ from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
 
-from ponto.models import AjustePonto, FuncionarioJornada
+from ponto.models import AjustePonto
 
 from .models import MENSAGEM_ALTERACAO_RESTRITA, Atestado, Funcionario, Setor, Usuario
 
 
-class AlteracaoRestritaTests(TestCase):
+class AlteracaoPorDpRhTests(TestCase):
     def setUp(self):
         self.producao = Setor.objects.create(nome='Produção')
         self.rh_setor = Setor.objects.create(nome='Recursos Humanos')
@@ -50,19 +51,13 @@ class AlteracaoRestritaTests(TestCase):
 
     # ----- a regra -----
 
-    def test_gerente_do_rh_altera_a_si_mesmo_e_a_todos(self):
-        self._confere(self.gerente, [self.gerente, self.dp, self.rh, self.rh_por_acesso, self.colaborador], [])
+    def test_dp_e_rh_alteram_a_si_e_a_todos(self):
+        todos = [self.gerente, self.dp, self.rh, self.rh_por_acesso, self.dp_na_producao, self.colaborador, self.gestor]
+        for quem in (self.gerente, self.dp, self.rh, self.rh_por_acesso):
+            self._confere(quem, todos, [])
 
-    def test_dp_e_rh_nao_alteram_a_si_nem_outro_dp_rh(self):
-        for quem in (self.dp, self.rh, self.rh_por_acesso):
-            outros_dp_rh = [c for c in (self.dp, self.rh, self.rh_por_acesso, self.dp_na_producao) if c != quem]
-            self._confere(quem, [self.colaborador], [quem, *outros_dp_rh])
-
-    def test_dp_continua_alterando_o_gerente(self):
-        self._confere(self.dp, [self.gerente], [])
-
-    def test_gestor_comum_nao_altera_dp_rh_da_equipe(self):
-        self._confere(self.gestor, [self.colaborador], [self.dp_na_producao, self.gestor])
+    def test_gestor_comum_altera_so_a_equipe(self):
+        self._confere(self.gestor, [self.colaborador, self.dp_na_producao], [self.gestor, self.dp, self.gerente])
 
     # ----- ponto -----
 
@@ -72,66 +67,44 @@ class AlteracaoRestritaTests(TestCase):
             horario_ajustado=time(8, 0), motivo='Esqueci de bater', usuario=conta.user, solicitado_por=conta.user,
         )
 
-    def test_dp_nao_aprova_o_proprio_pedido_de_ajuste(self):
+    def test_dp_aprova_o_proprio_pedido_de_ajuste(self):
         ajuste = self._ajuste(self.dp)
         self.client.force_login(self.dp.user)
-
-        resposta = self.client.post(reverse('ponto:aprovar_ajuste', args=[ajuste.id]))
-
-        ajuste.refresh_from_db()
-        self.assertEqual(ajuste.status, 'pendente')
-        self.assertEqual(self._mensagens(resposta), [MENSAGEM_ALTERACAO_RESTRITA])
-
-    def test_gerente_do_rh_aprova_o_pedido_do_dp(self):
-        ajuste = self._ajuste(self.dp)
-        self.client.force_login(self.gerente.user)
 
         self.client.post(reverse('ponto:aprovar_ajuste', args=[ajuste.id]))
 
         ajuste.refresh_from_db()
         self.assertEqual(ajuste.status, 'aprovado')
-        self.assertEqual(ajuste.analisado_por, self.gerente.user)
+        self.assertEqual(ajuste.analisado_por, self.dp.user)
 
-    def test_fila_mostra_o_proprio_pedido_sem_os_botoes(self):
+    def test_fila_mostra_o_proprio_pedido_com_os_botoes(self):
         proprio = self._ajuste(self.dp)
-        do_colaborador = self._ajuste(self.colaborador)
+        do_rh = self._ajuste(self.rh)
         self.client.force_login(self.dp.user)
 
         resposta = self.client.get(reverse('ponto:ajustes_pendentes'))
 
-        self.assertContains(resposta, 'Aguarda o gerente do RH')
-        self.assertNotContains(resposta, reverse('ponto:aprovar_ajuste', args=[proprio.id]))
-        self.assertContains(resposta, reverse('ponto:aprovar_ajuste', args=[do_colaborador.id]))
+        self.assertNotContains(resposta, 'Sem permissão para analisar')
+        self.assertContains(resposta, reverse('ponto:aprovar_ajuste', args=[proprio.id]))
+        self.assertContains(resposta, reverse('ponto:aprovar_ajuste', args=[do_rh.id]))
 
-    def test_dp_nao_ajusta_a_propria_batida_no_espelho(self):
+    def test_dp_ajusta_a_propria_batida_no_espelho(self):
         self.client.force_login(self.dp.user)
-        url = reverse('ponto:ajustar_marcacao', args=[self.dp.funcionario_id, '2026-11-10'])
 
-        resposta = self.client.get(url)
-
-        self.assertEqual(resposta.status_code, 302)
-        self.assertEqual(self._mensagens(resposta), [MENSAGEM_ALTERACAO_RESTRITA])
-
-    def test_gerente_do_rh_ajusta_a_propria_batida(self):
-        self.client.force_login(self.gerente.user)
-
-        resposta = self.client.get(reverse('ponto:ajustar_marcacao', args=[self.gerente.funcionario_id, '2026-11-10']))
+        resposta = self.client.get(reverse('ponto:ajustar_marcacao', args=[self.dp.funcionario_id, '2026-11-10']))
 
         self.assertEqual(resposta.status_code, 200)
 
-    def test_dp_nao_troca_a_propria_jornada(self):
+    def test_dp_nao_cai_no_bloqueio_ao_trocar_a_propria_jornada(self):
         self.client.force_login(self.dp.user)
 
         resposta = self.client.post(
             reverse('ponto:atribuir_jornada', args=[self.dp.funcionario_id]), {'data_inicio': '2026-11-01'},
         )
 
-        self.assertFalse(FuncionarioJornada.objects.filter(funcionario=self.dp.funcionario).exists())
-        self.assertEqual(self._mensagens(resposta), [MENSAGEM_ALTERACAO_RESTRITA])
+        self.assertNotIn(MENSAGEM_ALTERACAO_RESTRITA, self._mensagens(resposta))
 
-    # ----- atestado e cadastro -----
-
-    def test_dp_nao_lanca_atestado_para_si(self):
+    def test_dp_lanca_atestado_para_si(self):
         self.client.force_login(self.dp.user)
 
         resposta = self.client.post(
@@ -139,24 +112,27 @@ class AlteracaoRestritaTests(TestCase):
             {'data_inicio': '2026-11-10', 'data_fim': '2026-11-12'},
         )
 
-        self.assertFalse(Atestado.objects.exists())
-        self.assertEqual(self._mensagens(resposta), [MENSAGEM_ALTERACAO_RESTRITA])
+        self.assertTrue(Atestado.objects.filter(funcionario=self.dp.funcionario).exists())
+        self.assertNotIn(MENSAGEM_ALTERACAO_RESTRITA, self._mensagens(resposta))
 
-    def test_dp_nao_altera_o_proprio_salario(self):
-        self.client.force_login(self.dp.user)
+    # ----- cadastro -----
 
-        self.client.post(reverse('editar_dados_funcionario', args=[self.dp.funcionario_id]), {'salario': '9999,00'})
+    def _salario(self, quem, alvo, salario):
+        self.client.force_login(quem.user)
+        return self.client.post(reverse('editar_dados_funcionario', args=[alvo.funcionario_id]), {
+            'matricula': f'9{alvo.funcionario_id}', 'codigo_empresa': '453', 'setor': alvo.funcionario.setor_id,
+            'cargo': 'Cargo', 'salario': salario, 'data_admissao': '',
+        })
 
-        self.dp.funcionario.refresh_from_db()
-        self.assertEqual(self.dp.funcionario.salario, Decimal('2000.00'))
-
-    def test_rh_nao_altera_o_salario_de_outro_dp(self):
-        self.client.force_login(self.rh.user)
-
-        resposta = self.client.post(
-            reverse('editar_dados_funcionario', args=[self.dp.funcionario_id]), {'salario': '9999,00'},
-        )
+    def test_dp_altera_o_proprio_salario(self):
+        self._salario(self.dp, self.dp, '2500.00')
 
         self.dp.funcionario.refresh_from_db()
-        self.assertEqual(self.dp.funcionario.salario, Decimal('2000.00'))
-        self.assertEqual(self._mensagens(resposta), [MENSAGEM_ALTERACAO_RESTRITA])
+        self.assertEqual(self.dp.funcionario.salario, Decimal('2500.00'))
+
+    def test_rh_altera_o_salario_de_outro_dp(self):
+        resposta = self._salario(self.rh, self.dp, '2600.00')
+
+        self.dp.funcionario.refresh_from_db()
+        self.assertEqual(self.dp.funcionario.salario, Decimal('2600.00'))
+        self.assertNotIn(MENSAGEM_ALTERACAO_RESTRITA, self._mensagens(resposta))

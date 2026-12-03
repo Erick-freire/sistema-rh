@@ -639,6 +639,124 @@ class FichaEPIFluxoTests(TestCase):
         self.assertEqual(self.client.get(url, {'de': 'lixo'}).status_code, 200)
 
 
+@override_settings(MEDIA_ROOT=MEDIA_TESTE)
+class NovaFichaParaTrocaVencidaTests(TestCase):
+    """Botão "Nova ficha" em Troca e devolução: o aviso sai quando o colaborador devolve a ficha nova assinada."""
+
+    def setUp(self):
+        self.setor = Setor.objects.create(nome='Produção')
+        self.user_seguranca = _criar_usuario('Tecnico SST', '33333333333', 'seguranca_trabalho', self.setor)
+        self.user_colaborador = _criar_usuario('Operador', '44444444444', 'colaborador', self.setor)
+        self.funcionario = Funcionario.objects.get(cpf='44444444444')
+        self.botina = ItemCatalogoEPI.objects.create(nome='Botina', numero_ca='12345')
+        self.luva = ItemCatalogoEPI.objects.create(nome='Luva', numero_ca='67890')
+        hoje = timezone.localdate()
+        ficha = FichaEPI.objects.create(funcionario=self.funcionario, status='ativo', data_entrega=hoje - timedelta(days=90))
+        self.vencido = ItemEPI.objects.create(
+            ficha=ficha, item_catalogo=self.botina, quantidade=2, data_vencimento=hoje - timedelta(days=2),
+        )
+        self.a_vencer = ItemEPI.objects.create(ficha=ficha, item_catalogo=self.luva, data_vencimento=hoje + timedelta(days=10))
+        self.url_nova = f'{reverse("criar_ficha_epi")}?substitui={self.vencido.id}'
+
+    def _gerar_ficha_nova(self, funcionario=None, item=None):
+        self.client.force_login(self.user_seguranca)
+        return self.client.post(reverse('criar_ficha_epi'), {
+            'substitui': (item or self.vencido).id,
+            'funcionario': (funcionario or self.funcionario).id,
+            'itens-TOTAL_FORMS': '1', 'itens-INITIAL_FORMS': '0', 'itens-MIN_NUM_FORMS': '0', 'itens-MAX_NUM_FORMS': '1000',
+            'itens-0-item_catalogo': self.botina.id, 'itens-0-quantidade': 2, 'itens-0-data_vencimento': '2027-06-01',
+        })
+
+    def _colaborador_envia_assinada(self, ficha):
+        self.client.force_login(self.user_colaborador)
+        self.client.post(reverse('reenviar_epi_assinado', args=[ficha.id]), {
+            'arquivo_assinado': SimpleUploadedFile('assinado.pdf', b'%PDF-1.4', content_type='application/pdf'),
+        })
+
+    def test_botao_so_no_vencido(self):
+        self.client.force_login(self.user_seguranca)
+        response = self.client.get(reverse('listar_epis_vencendo'))
+        self.assertContains(response, f'?substitui={self.vencido.id}')
+        self.assertNotContains(response, f'?substitui={self.a_vencer.id}')
+
+    def test_nova_ficha_abre_com_o_funcionario_e_so_o_epi_vencido(self):
+        MatrizEpiSetor.objects.create(setor=self.setor, item_catalogo=self.luva)
+        self.client.force_login(self.user_seguranca)
+        response = self.client.get(self.url_nova)
+        self.assertEqual(response.context['form']['funcionario'].value(), self.funcionario.id)
+        self.assertEqual(response.context['substituicao'], {'item': str(self.botina.id), 'quantidade': 2})
+        self.assertContains(response, f'name="substitui" value="{self.vencido.id}"')
+        self.assertContains(response, 'Troca do EPI vencido')
+
+    def test_aviso_fica_ate_o_colaborador_devolver_assinada(self):
+        response = self._gerar_ficha_nova()
+        self.assertRedirects(response, reverse('listar_epis_vencendo'), fetch_redirect_response=False)
+        self.vencido.refresh_from_db()
+        nova = self.vencido.substituido_por
+        self.assertEqual((nova.funcionario, nova.status), (self.funcionario, 'aguardando_assinatura'))
+        self.assertTrue(nova.arquivo_gerado)
+        self.assertEqual(nova.itens.get().data_vencimento, date(2027, 6, 1))
+
+        # Gerada mas não assinada: o aviso continua, sem o botão (não gera duas).
+        pagina = self.client.get(reverse('listar_epis_vencendo'))
+        self.assertEqual(list(ItemEPI.com_aviso_de_troca()), [self.vencido])
+        self.assertContains(pagina, 'Ficha nova aguardando assinatura')
+        self.assertNotContains(pagina, f'?substitui={self.vencido.id}')
+
+        self._colaborador_envia_assinada(nova)
+
+        self.client.force_login(self.user_seguranca)
+        pagina = self.client.get(reverse('listar_epis_vencendo'))
+        self.assertFalse(ItemEPI.com_aviso_de_troca().exists())
+        self.assertNotContains(pagina, 'Troca vencida')
+        self.assertEqual(pagina.context['badge_trocas_epi'], 0)
+        self.assertEqual(pagina.context['itens'], [self.a_vencer])
+        # Até a validação, o EPI antigo continua em uso (o novo ainda não foi entregue).
+        self.vencido.refresh_from_db()
+        self.assertFalse(self.vencido.devolvido)
+
+    def test_validar_a_ficha_nova_tira_o_vencido_de_uso(self):
+        self._gerar_ficha_nova()
+        nova = FichaEPI.objects.get(status='aguardando_assinatura')
+        self._colaborador_envia_assinada(nova)
+        self.client.force_login(self.user_seguranca)
+        self.client.post(reverse('aprovar_ficha_epi', args=[nova.id]))
+        self.vencido.refresh_from_db()
+        self.assertTrue(self.vencido.devolvido)
+        self.a_vencer.refresh_from_db()
+        self.assertFalse(self.a_vencer.devolvido)
+
+    def test_assinatura_rejeitada_volta_o_aviso(self):
+        self._gerar_ficha_nova()
+        nova = FichaEPI.objects.get(status='aguardando_assinatura')
+        self._colaborador_envia_assinada(nova)
+        self.client.force_login(self.user_seguranca)
+        self.client.post(reverse('rejeitar_ficha_epi', args=[nova.id]), {'motivo': 'Sem assinatura'})
+        self.assertEqual(list(ItemEPI.com_aviso_de_troca()), [self.vencido])
+
+    def test_nao_gera_segunda_ficha_para_o_mesmo_epi(self):
+        self._gerar_ficha_nova()
+        response = self._gerar_ficha_nova()
+        self.assertRedirects(response, reverse('listar_epis_vencendo'), fetch_redirect_response=False)
+        self.assertEqual(FichaEPI.objects.count(), 2)  # a original e uma nova
+        self.assertRedirects(self.client.get(self.url_nova), reverse('listar_epis_vencendo'), fetch_redirect_response=False)
+
+    def test_ficha_nova_precisa_ser_do_dono_do_epi(self):
+        outro = Funcionario.objects.create(nome='Outro', cpf='55555555555', cargo='Op', setor=self.setor, status='ativo')
+        response = self._gerar_ficha_nova(funcionario=outro)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'a ficha nova precisa ser dele')
+        self.assertEqual(FichaEPI.objects.count(), 1)
+        self.vencido.refresh_from_db()
+        self.assertIsNone(self.vencido.substituido_por)
+
+    def test_colaborador_nao_gera_ficha_nova(self):
+        self.client.force_login(self.user_colaborador)
+        self.assertNotEqual(self.client.get(self.url_nova).status_code, 200)
+        self.client.post(reverse('criar_ficha_epi'), {'substitui': self.vencido.id, 'funcionario': self.funcionario.id})
+        self.assertEqual(FichaEPI.objects.count(), 1)
+
+
 def _foto_png():
     import io
     from PIL import Image

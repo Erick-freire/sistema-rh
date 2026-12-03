@@ -384,8 +384,8 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self.assertContains(resposta, 'placeholder="Greve dos ônibus"')
 
 
-class DpNaoColocaASiMesmoTests(BaseFolhaTestCase):
-    """Quem é DP/RH não altera o próprio ponto nem o de outro DP/RH: é com o gerente do RH."""
+class DpColocaASiMesmoTests(BaseFolhaTestCase):
+    """Justificativa é ponto: desde 03/12/2026 quem é DP/RH coloca e tira a si mesmo (regra do usuário)."""
 
     def setUp(self):
         super().setUp()
@@ -395,20 +395,19 @@ class DpNaoColocaASiMesmoTests(BaseFolhaTestCase):
         self.client.force_login(user)
         self.justificativa = Justificativa.objects.create(nome='Férias coletivas', tipo='ferias')
 
-    def test_nao_aparece_nem_entra(self):
+    def test_aparece_e_entra(self):
         url = reverse('folha:justificativa', args=[self.justificativa.id])
         pagina = self.client.get(url)
-        self.assertNotContains(pagina, 'name="funcionario" value="%d"' % self.dora.id)
-        self.assertContains(pagina, 'name="funcionario" value="%d"' % self.ana.id)
+        self.assertContains(pagina, 'name="funcionario" value="%d"' % self.dora.id)
 
         self.client.post(
             reverse('folha:colocar_na_justificativa', args=[self.justificativa.id]),
             {'funcionario': [self.dora.id], 'data_inicio': '2026-08-10', 'data_fim': '2026-08-14'},
         )
 
-        self.assertFalse(PeriodoJustificado.objects.exists())
+        self.assertTrue(PeriodoJustificado.objects.filter(funcionario=self.dora).exists())
 
-    def test_linha_dela_lancada_pelo_gerente_fica_travada(self):
+    def test_tira_a_propria_linha(self):
         periodo = PeriodoJustificado.objects.create(
             justificativa=self.justificativa, funcionario=self.dora, data_inicio=date(2026, 8, 10), data_fim=date(2026, 8, 14),
         )
@@ -417,6 +416,4 @@ class DpNaoColocaASiMesmoTests(BaseFolhaTestCase):
             reverse('folha:periodos_da_justificativa', args=[self.justificativa.id]), {'acao': 'retirar', 'periodo': [periodo.id]},
         )
 
-        self.assertTrue(PeriodoJustificado.objects.filter(id=periodo.id).exists())
-        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
-        self.assertContains(pagina, 'só o gerente do RH')
+        self.assertFalse(PeriodoJustificado.objects.filter(id=periodo.id).exists())

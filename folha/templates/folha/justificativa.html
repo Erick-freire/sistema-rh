@@ -71,7 +71,7 @@
                             {% if linha.travado %}
                             <span class="badge-status badge-status--inativo" title="Os dias tocam um mês com a folha fechada: o RH reabre o fechamento para mudar.">folha fechada</span>
                             {% elif not linha.pode_alterar %}
-                            <span class="badge-status badge-status--inativo" title="Quem é DP/RH só o gerente do RH altera.">só o gerente do RH</span>
+                            <span class="badge-status badge-status--inativo" title="Você não pode alterar esta pessoa.">sem permissão</span>
                             {% endif %}
                         </td>
                         <td><input type="date" name="inicio_{{ periodo.id }}" value="{{ periodo.data_inicio|date:'Y-m-d' }}" aria-label="De ({{ funcionario.nome }})"{% if not linha.editavel %} disabled{% endif %}></td>

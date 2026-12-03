@@ -1343,8 +1343,9 @@ class GestorNaFolhaTests(BaseFolhaTestCase):
 
 class LinhaDeQuemEDpRhTests(BaseFolhaTestCase):
     """
-    A própria linha (e a de outro DP/RH) só o gerente do RH altera; toda
-    alteração da grade fica no histórico (decisões do usuário em 13/11/2026).
+    Quem é DP/RH altera a própria linha e a de outro DP/RH (desde 03/12/2026;
+    antes, só o gerente do RH). Toda alteração da grade fica no histórico
+    (decisão do usuário em 13/11/2026).
     """
 
     def setUp(self):
@@ -1368,23 +1369,22 @@ class LinhaDeQuemEDpRhTests(BaseFolhaTestCase):
     def _salvar(self, linha, campo, valor):
         return self.client.post(reverse('folha:salvar_celula', args=[linha.id]), {'campo': campo, 'valor': valor})
 
-    def test_dp_nao_lanca_na_propria_linha(self):
+    def test_dp_lanca_na_propria_linha(self):
         self.client.force_login(self.user_dp)
 
-        resposta = self._salvar(self.linha_dora, 'premio_bonus', '5.000,00')
+        resposta = self._salvar(self.linha_dora, 'comissao', '200,00')
 
-        self.assertEqual(resposta.status_code, 403)
-        self.assertIn('gerente do RH', resposta.json()['erro'])
+        self.assertEqual(resposta.status_code, 200)
         self.linha_dora.refresh_from_db()
-        self.assertFalse(self.linha_dora.premio_bonus)
-        self.assertFalse(AlteracaoCelula.objects.exists())
+        self.assertEqual(self.linha_dora.comissao, Decimal('200.00'))
+        self.assertEqual(AlteracaoCelula.objects.get().alterado_por, self.user_dp)
 
-    def test_dp_nao_remove_a_propria_linha(self):
+    def test_dp_remove_a_propria_linha(self):
         self.client.force_login(self.user_dp)
 
         self.client.post(reverse('folha:remover_linha', args=[self.linha_dora.id]))
 
-        self.assertTrue(LinhaFechamento.objects.filter(id=self.linha_dora.id).exists())
+        self.assertFalse(LinhaFechamento.objects.filter(id=self.linha_dora.id).exists())
 
     def test_gerente_do_rh_lanca_na_propria_linha(self):
         self.client.force_login(self.user_gerente)
@@ -1415,13 +1415,13 @@ class LinhaDeQuemEDpRhTests(BaseFolhaTestCase):
         self.assertIn('Alterado por Dora', resposta.json()['titulo'])
         self.assertIn('antes: 150,00', resposta.json()['titulo'])
 
-    def test_grade_mostra_quem_alterou_e_trava_a_propria_linha(self):
+    def test_grade_mostra_quem_alterou_e_libera_a_propria_linha(self):
         self.client.force_login(self.user_dp)
         self._salvar(self.linha_ana, 'descontos', '50,00')
 
         resposta = self.client.get(reverse('folha:detalhe', args=[self.fechamento.id]))
 
         editavel = {item['linha'].funcionario_id: item['editavel'] for item in resposta.context['grade']}
-        self.assertEqual(editavel, {self.ana.id: True, self.dora.id: False, self.gina.id: True})
+        self.assertEqual(editavel, {self.ana.id: True, self.dora.id: True, self.gina.id: True})
         self.assertContains(resposta, 'Alterado por Dora')
-        self.assertContains(resposta, 'Só o gerente do RH altera esta linha')
+        self.assertNotContains(resposta, 'Você não pode alterar esta linha')

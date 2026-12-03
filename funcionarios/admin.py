@@ -51,6 +51,7 @@ class ItemCatalogoEPIAdmin(admin.ModelAdmin):
 
 class ItemEPIInline(admin.TabularInline):
     model = ItemEPI
+    fk_name = 'ficha'  # a outra FK para a ficha é `substituido_por`
     extra = 1
     fields = ('item_catalogo', 'quantidade', 'data_vencimento', 'devolvido')
 

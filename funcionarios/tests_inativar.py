@@ -15,7 +15,7 @@ from django.urls import reverse
 
 from ponto.models import Equipamento, SincronizacaoFuncionario
 
-from .models import MENSAGEM_ALTERACAO_RESTRITA, Funcionario, Setor, TermoComodato, Usuario
+from .models import Funcionario, Setor, TermoComodato, Usuario
 
 SENHA = 'senha-forte-123'
 
@@ -115,11 +115,11 @@ class InativarFuncionarioTests(TestCase):
                 self.assertEqual(self._status(quem), 'ativo')
                 self.assertIn('próprio cadastro', self._ultima_mensagem(resposta))
 
-    def test_dp_e_rh_nao_inativam_outro_dp_rh(self):
-        resposta = self._inativar(self.dp, self.rh)
+    def test_dp_inativa_outro_dp_rh(self):
+        # Desde 03/12/2026 DP/RH altera o cadastro de outro DP/RH (antes, só o gerente do RH).
+        self._inativar(self.dp, self.rh)
 
-        self.assertEqual(self._status(self.rh), 'ativo')
-        self.assertEqual(self._ultima_mensagem(resposta), MENSAGEM_ALTERACAO_RESTRITA)
+        self.assertEqual(self._status(self.rh), 'inativo')
 
     def test_gerente_do_rh_inativa_dp_e_rh(self):
         self._inativar(self.gerente, self.dp)
@@ -161,13 +161,12 @@ class InativarFuncionarioTests(TestCase):
         self.assertEqual(self._status(self.colaborador), 'em_validacao')
         self.assertIn('já está ativo', self._ultima_mensagem(resposta))
 
-    def test_dp_nao_reativa_outro_dp_rh(self):
+    def test_dp_reativa_outro_dp_rh(self):
         self._inativar(self.gerente, self.rh)
 
-        resposta = self._reativar(self.dp, self.rh)
+        self._reativar(self.dp, self.rh)
 
-        self.assertEqual(self._status(self.rh), 'inativo')
-        self.assertEqual(self._ultima_mensagem(resposta), MENSAGEM_ALTERACAO_RESTRITA)
+        self.assertEqual(self._status(self.rh), 'ativo')
 
     # ----- a ficha -----
 
@@ -190,10 +189,10 @@ class InativarFuncionarioTests(TestCase):
     def test_ficha_explica_quando_nao_pode_inativar(self):
         self.client.force_login(self.dp.user)
 
-        resposta = self.client.get(reverse('detalhe_funcionario', args=[self.rh.funcionario.id]))
+        resposta = self.client.get(reverse('detalhe_funcionario', args=[self.dp.funcionario.id]))
 
-        self.assertNotContains(resposta, reverse('inativar_funcionario', args=[self.rh.funcionario.id]))
-        self.assertContains(resposta, MENSAGEM_ALTERACAO_RESTRITA)
+        self.assertNotContains(resposta, reverse('inativar_funcionario', args=[self.dp.funcionario.id]))
+        self.assertContains(resposta, 'Você não pode inativar o seu próprio cadastro')
 
     def test_gestor_nao_ve_o_card_de_desligamento(self):
         self.client.force_login(self.gestor.user)

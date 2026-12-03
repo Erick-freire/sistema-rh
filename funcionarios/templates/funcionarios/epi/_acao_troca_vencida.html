@@ -1,0 +1,12 @@
+{% load rh_icons %}
+{% comment %}
+Ação da linha em "Troca e devolução" (espera `item`, com `item.dias`).
+Vencido: abre a Nova Ficha já com o funcionário e o EPI vencido. Com a ficha
+nova gerada, mostra que ela espera a assinatura; depois que o colaborador a
+devolve assinada, o item sai desta lista e do aviso de troca.
+{% endcomment %}
+{% if item.substituido_por_id %}
+<span class="badge-status badge-status--pendente">Ficha nova aguardando assinatura</span>
+{% elif item.dias <= 0 %}
+<a href="{% url 'criar_ficha_epi' %}?substitui={{ item.id }}" class="btn btn-sm">{% icon 'plus' %} Nova ficha</a>
+{% endif %}

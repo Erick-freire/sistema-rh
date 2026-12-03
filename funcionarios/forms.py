@@ -431,6 +431,7 @@ def item_epi_formset(extra=5):
     return inlineformset_factory(
         FichaEPI,
         ItemEPI,
+        fk_name='ficha',  # a outra FK para a ficha é `substituido_por`
         form=ItemEPIForm,
         formset=BaseItemEPIFormSet,
         fields=['item_catalogo', 'quantidade', 'data_vencimento'],

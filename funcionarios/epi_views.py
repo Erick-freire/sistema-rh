@@ -60,9 +60,10 @@ def _itens_epi_vencendo():
     """EPIs entregues e não devolvidos com troca vencida ou nos próximos LIMITE_DIAS_ALERTA_EPI dias."""
     limite = timezone.now().date() + timedelta(days=LIMITE_DIAS_ALERTA_EPI)
     # Desligado não troca EPI, devolve: esses aparecem em "Devolução pendente".
-    return ItemEPI.objects.filter(
+    # Com a ficha nova já assinada, a troca está encaminhada (validar fica na aba Fichas).
+    return ItemEPI.sem_troca_encaminhada(ItemEPI.objects.filter(
         data_vencimento__isnull=False, data_vencimento__lte=limite, devolvido=False,
-    ).exclude(ficha__funcionario__status='inativo')
+    ).exclude(ficha__funcionario__status='inativo'))
 
 
 def _total_pendencias_epi():
@@ -92,9 +93,28 @@ def listar_fichas_epi_view(request):
     })
 
 
+def _item_a_substituir(valor):
+    """
+    `?substitui=<id>` vindo de "Troca e devolução": o EPI vencido que a ficha
+    nova troca. Só item ainda em uso, de quem não foi desligado e sem outra
+    ficha nova já gerada para ele.
+    """
+    if not str(valor).isdigit():
+        return None
+    return ItemEPI.objects.select_related('ficha__funcionario', 'item_catalogo').filter(
+        id=valor, devolvido=False, substituido_por__isnull=True,
+    ).exclude(ficha__funcionario__status='inativo').first()
+
+
 @login_required
 @papel_required('seguranca_trabalho', 'rh')
 def criar_ficha_epi_view(request):
+    valor_substitui = (request.POST if request.method == 'POST' else request.GET).get('substitui', '')
+    substitui = _item_a_substituir(valor_substitui)
+    if valor_substitui and substitui is None:
+        messages.error(request, 'Este EPI já tem uma ficha nova gerada ou não está mais em uso.')
+        return redirect('listar_epis_vencendo')
+
     # Só itens ativos: um EPI desativado no catálogo não aparece no select da linha.
     matriz = {}
     for linha in MatrizEpiSetor.objects.filter(item_catalogo__ativo=True).order_by('setor_id', 'item_catalogo__nome'):
@@ -110,21 +130,39 @@ def criar_ficha_epi_view(request):
         formset = ItemEPIFormSet(request.POST)
 
         if form.is_valid() and formset.is_valid():
-            with transaction.atomic():
-                ficha = form.save(commit=False)
-                ficha.gerado_por = request.user
-                ficha.save()
-                formset.instance = ficha
-                formset.save()
-
-            # Já gera o PDF: a ficha só aparece em Meus Documentos depois disso.
-            if _gerar_pdf_ficha(ficha):
-                messages.success(request, 'Ficha de EPI criada e disponibilizada ao colaborador para assinatura.')
+            if substitui and form.cleaned_data['funcionario'].id != substitui.ficha.funcionario_id:
+                form.add_error(
+                    'funcionario', f'O EPI vencido é de {substitui.ficha.funcionario.nome}: a ficha nova precisa ser dele.',
+                )
             else:
-                messages.warning(request, 'Ficha criada, mas o PDF não pôde ser gerado. Use "Gerar PDF" na lista.')
-            return redirect('listar_fichas_epi')
+                with transaction.atomic():
+                    # Trava o item vencido: dois cliques não geram duas fichas para a mesma troca.
+                    if substitui and not ItemEPI.objects.select_for_update().filter(
+                        id=substitui.id, substituido_por__isnull=True,
+                    ).exists():
+                        messages.error(request, 'Este EPI já tem uma ficha nova gerada.')
+                        return redirect('listar_epis_vencendo')
+                    ficha = form.save(commit=False)
+                    ficha.gerado_por = request.user
+                    ficha.save()
+                    formset.instance = ficha
+                    formset.save()
+                    if substitui:
+                        ItemEPI.objects.filter(id=substitui.id).update(substituido_por=ficha)
+
+                # Já gera o PDF: a ficha só aparece em Meus Documentos depois disso.
+                if not _gerar_pdf_ficha(ficha):
+                    messages.warning(request, 'Ficha criada, mas o PDF não pôde ser gerado. Use "Gerar PDF" na lista.')
+                elif substitui:
+                    messages.success(
+                        request, 'Ficha nova enviada ao colaborador. O aviso de troca sai quando ele devolver a ficha assinada.',
+                    )
+                else:
+                    messages.success(request, 'Ficha de EPI criada e disponibilizada ao colaborador para assinatura.')
+                return redirect('listar_epis_vencendo' if substitui else 'listar_fichas_epi')
     else:
-        form = FichaEPIForm(initial={'funcionario': _funcionario_pedido(request)})
+        funcionario_inicial = substitui.ficha.funcionario_id if substitui else _funcionario_pedido(request)
+        form = FichaEPIForm(initial={'funcionario': funcionario_inicial})
         formset = ItemEPIFormSet()
 
     return render(request, 'funcionarios/epi/criar_ficha.html', {
@@ -132,6 +170,13 @@ def criar_ficha_epi_view(request):
         'formset': formset,
         'funcionarios_busca': _funcionarios_busca(form.fields['funcionario'].queryset),
         'matriz_por_setor': matriz,
+        'substitui': substitui,
+        # A ficha nova já abre com o EPI vencido (não com a matriz do setor);
+        # EPI inativado no catálogo não está no select, então a linha fica vazia.
+        'substituicao': {
+            'item': str(substitui.item_catalogo_id) if substitui.item_catalogo.ativo else '',
+            'quantidade': substitui.quantidade,
+        } if substitui else None,
     })
 
 
@@ -251,6 +296,8 @@ def aprovar_ficha_epi_view(request, ficha_id):
     # A entrega vale a partir da assinatura validada.
     ficha.data_entrega = timezone.localdate()
     ficha.save()
+    # Ficha gerada para trocar EPI vencido: com o novo entregue, o vencido sai de uso.
+    ficha.itens_substituidos.filter(devolvido=False).update(devolvido=True)
 
     messages.success(request, f'Ficha de EPI de {ficha.funcionario.nome} validada.')
     return _voltar_apos_validar_ficha(request)
@@ -286,7 +333,9 @@ def rejeitar_ficha_epi_view(request, ficha_id):
 @papel_required('seguranca_trabalho', 'rh')
 def listar_epis_vencendo_view(request):
     hoje = timezone.now().date()
-    itens = list(_itens_epi_vencendo().select_related('ficha__funcionario', 'item_catalogo').order_by('data_vencimento'))
+    itens = list(_itens_epi_vencendo().select_related(
+        'ficha__funcionario', 'item_catalogo', 'substituido_por',
+    ).order_by('data_vencimento'))
 
     for item in itens:
         item.dias = (item.data_vencimento - hoje).days
@@ -299,7 +348,9 @@ def listar_epis_vencendo_view(request):
         ).order_by('funcionario__nome', 'data_entrega')
     )
 
-    avisos_troca = ItemEPI.com_aviso_de_troca().select_related('ficha__funcionario', 'item_catalogo').order_by(
+    avisos_troca = ItemEPI.com_aviso_de_troca().select_related(
+        'ficha__funcionario', 'item_catalogo', 'substituido_por',
+    ).order_by(
         'data_vencimento', 'ficha__funcionario__nome',
     )
 
@@ -572,7 +623,8 @@ def funcionario_epi_view(request, funcionario_id):
     )
     for item in itens:
         item.troca_pendente = item.id in trocas_pendentes
-        item.troca_vencida = bool(item.data_vencimento and item.data_vencimento <= hoje)
+        # Ficha nova já devolvida assinada: a troca está encaminhada, não pendente.
+        item.troca_vencida = bool(item.data_vencimento and item.data_vencimento <= hoje) and not item.troca_encaminhada
 
     # EPIs que a matriz do setor exige, marcando os que a pessoa já tem em uso.
     em_uso = {item.item_catalogo_id for item in itens}
@@ -623,7 +675,7 @@ def _epis_em_uso(funcionario):
     """Itens entregues (ficha validada) e ainda com o colaborador."""
     return ItemEPI.objects.filter(
         ficha__funcionario=funcionario, ficha__status='ativo', devolvido=False,
-    ).select_related('item_catalogo', 'ficha').order_by('item_catalogo__nome')
+    ).select_related('item_catalogo', 'ficha', 'substituido_por').order_by('item_catalogo__nome')
 
 
 @login_required
