@@ -41,7 +41,7 @@
     <p class="item-card__subtitulo" style="margin-bottom: 12px;">
         <strong>{{ linhas|length }} pessoa{{ linhas|length|pluralize }} com o ponto a corrigir</strong>{% if setor %} em {{ setor.nome }}{% endif %}.
         Clique numa batida para corrigi-la, em <strong>Lançar batida</strong> para incluir a que faltou,
-        em <strong>Abonar</strong> para lançar atestado ou outra justificativa do dia inteiro,
+        em <strong>Lançar atestado</strong> para abonar o dia inteiro com atestado,
         ou em <strong>Compensar em outro dia</strong> quando a falta ou o atraso foi combinado para ser pago com as horas de outro dia.
     </p>
     {% endif %}
@@ -80,22 +80,15 @@
                 {% if linha.pode_alterar %}
                 <div class="ajustes-diarios__acoes">
                     <a href="{% url 'ponto:ajustar_marcacao' f.id dia|date:'Y-m-d' %}?tipo={{ dia_calc.tipo_sugerido }}&voltar={{ request.get_full_path|urlencode }}" class="btn-outline btn-sm">Lançar batida</a>
-                    <details class="abono-dia">
-                        <summary class="btn-outline btn-sm">Abonar</summary>
-                        <form method="post" action="{% url 'lancar_atestado' f.id %}">
-                            {% csrf_token %}
-                            <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
-                            <input type="hidden" name="data_inicio" value="{{ dia|date:'Y-m-d' }}">
-                            <input type="hidden" name="data_fim" value="{{ dia|date:'Y-m-d' }}">
-                            <select name="tipo_justificativa" aria-label="Tipo de justificativa">
-                                {% for tipo in tipos_justificativa %}<option value="{{ tipo }}">{{ tipo }}</option>{% endfor %}
-                            </select>
-                            <input type="text" name="motivo" maxlength="150" placeholder="Detalhe: CID, motivo... (opcional)">
-                            <button type="submit" class="btn-primario btn-sm"
-                                    data-confirmar="Abonar o dia {{ dia|date:'d/m/Y' }} de {{ f.nome }}? O dia inteiro deixa de contar como falta."
-                                    data-confirmar-titulo="Abonar dia">Abonar {{ dia|date:'d/m' }}</button>
-                        </form>
-                    </details>
+                    <form method="post" action="{% url 'lancar_atestado' f.id %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+                        <input type="hidden" name="data_inicio" value="{{ dia|date:'Y-m-d' }}">
+                        <input type="hidden" name="data_fim" value="{{ dia|date:'Y-m-d' }}">
+                        <button type="submit" class="btn-outline btn-sm"
+                                data-confirmar="Lançar atestado em {{ dia|date:'d/m/Y' }} para {{ f.nome }}? O dia inteiro deixa de contar como falta."
+                                data-confirmar-titulo="Lançar atestado">Lançar atestado</button>
+                    </form>
                     <details class="abono-dia">
                         <summary class="btn-outline btn-sm">Compensar em outro dia</summary>
                         <form method="post" action="{% url 'ponto:lancar_troca_de_dia' f.id %}">

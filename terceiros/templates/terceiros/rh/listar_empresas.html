@@ -26,7 +26,6 @@ Terceiros
 </div>
 
 <div class="filtros-status">
-    <a href="?status=em_andamento&busca={{ busca }}" class="chip{% if status_filtro == 'em_andamento' %} chip--ativo{% endif %}">Em andamento {{ contagem_em_andamento }}</a>
     <a href="?status=ativo&busca={{ busca }}" class="chip{% if status_filtro == 'ativo' %} chip--ativo{% endif %}">Ativas {{ contagem_ativos }}</a>
     <a href="?status=inativo&busca={{ busca }}" class="chip{% if status_filtro == 'inativo' %} chip--ativo{% endif %}">Inativas {{ contagem_inativos }}</a>
 </div>
@@ -55,9 +54,7 @@ Terceiros
                 <td>{{ empresa.cnpj_formatado }}</td>
                 <td>{{ empresa.responsavel.nome|default:"—" }}</td>
                 <td>{{ empresa.total_colaboradores }}</td>
-                <td>
-                    <span class="badge-status badge-status--{{ empresa.status }}">{{ empresa.get_status_display }}</span>
-                </td>
+                <td>{% include 'terceiros/rh/_status_empresa.html' %}</td>
                 <td>{% icon 'chevron-right' %}</td>
             </tr>
             {% empty %}
@@ -79,7 +76,7 @@ Terceiros
             <div class="item-card__subtitulo">{{ empresa.total_colaboradores }} na equipe</div>
         </div>
         <div class="item-card__extra">
-            <span class="badge-status badge-status--{{ empresa.status }}">{{ empresa.get_status_display }}</span>
+            {% include 'terceiros/rh/_status_empresa.html' with sem_etapa=True %}
             {% icon 'chevron-right' %}
         </div>
     </a>

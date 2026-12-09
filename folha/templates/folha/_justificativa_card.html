@@ -6,14 +6,14 @@ clicar abre a tabela. Recebe `justificativa`, anotada em `justificativas_view`.
 <a href="{% url 'folha:justificativa' justificativa.id %}" class="item-card matriz-card">
     <div class="matriz-card__topo">
         <span class="item-card__titulo">{{ justificativa.nome }}</span>
-        <span class="badge-status badge-status--{% if justificativa.abona %}inativo{% else %}rejeitado{% endif %}">{{ justificativa.get_tipo_display }}</span>
+        {% if not justificativa.abona %}<span class="badge-status badge-status--rejeitado" title="Suspensão: o dia sem batida desconta como falta">Desconta</span>{% endif %}
     </div>
     <div class="item-card__subtitulo">
-        {% if justificativa.total_periodos %}
+        {% if justificativa.total_pessoas %}
         {{ justificativa.total_pessoas }} pessoa(s){% if justificativa.em_vigor %} · {{ justificativa.em_vigor }} em vigor hoje{% endif %}
         <br>{{ justificativa.primeiro_dia|date:'d/m/Y' }} a {{ justificativa.ultimo_dia|date:'d/m/Y' }}
         {% else %}
-        Ninguém ainda
+        Ninguém no momento
         {% endif %}
     </div>
     <span class="matriz-card__acao">{% icon 'pen' %} Abrir</span>

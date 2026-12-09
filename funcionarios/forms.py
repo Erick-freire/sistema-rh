@@ -131,26 +131,17 @@ def _sem_acento_nem_caixa(texto):
     return ' '.join(sem_acento.casefold().split())
 
 
-# Abono do dia inteiro (vira um Atestado: sem falta, sem perder a assiduidade).
-# O tipo vai na frente do motivo, para o espelho e a ficha mostrarem o que foi.
-TIPOS_DE_JUSTIFICATIVA = [
-    'Atestado médico',
-    'Declaração de comparecimento',
-    'Falta legal (art. 473 da CLT)',
-    'Curso',
-    'Outra justificativa',
-]
-
-
 class AtestadoForm(forms.ModelForm):
-    # Só para exibir: `lancar_atestado_view` lê o POST e põe o tipo na frente do motivo.
-    tipo_justificativa = forms.ChoiceField(
-        label='Justificativa', choices=[(tipo, tipo) for tipo in TIPOS_DE_JUSTIFICATIVA], required=False,
-    )
+    """
+    Só o atestado e os dias (pedido do usuário em 09/12/2026). As outras
+    justificativas (curso, férias, afastamento...) são lançadas na aba
+    Justificativas do fechamento, e o espelho mostra o nome de cada uma nos
+    dias: aqui elas viravam "Atestado".
+    """
 
     class Meta:
         model = Atestado
-        fields = ['data_inicio', 'data_fim', 'motivo']
+        fields = ['data_inicio', 'data_fim']
         widgets = {
             'data_inicio': forms.DateInput(attrs={'type': 'date'}),
             'data_fim': forms.DateInput(attrs={'type': 'date'}),

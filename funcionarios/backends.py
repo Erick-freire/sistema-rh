@@ -6,25 +6,31 @@ from django.contrib.auth.models import User
 from .models import Usuario
 from .perfis import acesso_encerrado
 
-CPF_DIGITADO = re.compile(r'\s*[\d.\-\s]+\s*')
+# CPF ou CNPJ (empresa terceira), com ou sem pontuação.
+DOCUMENTO_DIGITADO = re.compile(r'\s*[\d.\-/\s]+\s*')
 
 
 class CpfOuLoginGestorBackend(ModelBackend):
-    """Login pelo CPF (todo mundo) ou pelo primeiro nome (só gestor).
+    """Login pelo CPF (todo mundo), pelo CNPJ (empresa terceira) ou pelo
+    primeiro nome (só gestor).
 
-    O `User.username` continua sendo o CPF; o login de gestor é só um apelido
-    que aponta para ele. Deixando de ser gestor, o apelido some (ver
-    `Usuario.save`) e sobra o CPF.
+    O `User.username` continua sendo o CPF (o CNPJ, na conta de empresa
+    terceira); o login de gestor é só um apelido que aponta para ele. Deixando
+    de ser gestor, o apelido some (ver `Usuario.save`) e sobra o CPF.
     """
 
     def authenticate(self, request, username=None, password=None, **kwargs):
-        if username and CPF_DIGITADO.fullmatch(username):
-            # O CPF pode ser digitado com ou sem pontuação, e há usernames
+        if username and DOCUMENTO_DIGITADO.fullmatch(username):
+            # O CPF/CNPJ pode ser digitado com ou sem pontuação, e há usernames
             # antigos gravados com pontuação: vale o formato que existir.
             digitos = re.sub(r'\D', '', username)
             candidatos = [digitos]
             if len(digitos) == 11:
                 candidatos.append(f'{digitos[:3]}.{digitos[3:6]}.{digitos[6:9]}-{digitos[9:]}')
+            elif len(digitos) == 14:
+                candidatos.append(
+                    f'{digitos[:2]}.{digitos[2:5]}.{digitos[5:8]}/{digitos[8:12]}-{digitos[12:]}'
+                )
             existente = User.objects.filter(username__in=candidatos).values_list('username', flat=True).first()
             username = existente or username.strip()
         elif username:

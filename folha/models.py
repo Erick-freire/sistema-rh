@@ -420,32 +420,31 @@ class Justificativa(models.Model):
     """
     Justificativa lançada em massa na aba "Justificativas" do fechamento
     (pedido do usuário em 24/11/2026): afastamento, férias, licença,
-    suspensão... Funciona como a matriz de EPI: o RH cria a justificativa
-    (ex.: "Férias coletivas dez/2026") e coloca nela as pessoas, cada uma com
-    o seu período (`PeriodoJustificado`). Nos dias do período o espelho mostra
-    a justificativa no lugar da falta, sem o RH abonar dia a dia.
+    suspensão, curso... Funciona como a matriz de EPI: o RH cria a
+    justificativa (ex.: "Férias coletivas dez/2026") e coloca nela as pessoas,
+    cada uma com o seu período (`PeriodoJustificado`). Nos dias do período o
+    espelho mostra o NOME da justificativa no lugar da falta, sem o RH abonar
+    dia a dia.
+
+    Desde 09/12/2026 só tem nome (o tipo e a observação saíram: o nome já diz
+    o que é) e nunca se encerra: fica ativa até ser excluída. Quem já passou
+    dos seus dias sai da lista da tela, mas o período continua gravado, porque
+    o espelho daqueles dias ainda depende dele.
 
     Efeito no cálculo do ponto (`ponto.calculos._info_dos_dias`):
-    - abona (todos os tipos menos suspensão): o dia fica sem jornada esperada,
-      como no atestado -- não é Dia Falta, não desconta o DSR e não tira a
-      assiduidade nem o V.A;
-    - suspensão: não abona. Suspensão disciplinar não é paga (CLT art. 474),
+    - abona (todas menos a suspensão): o dia fica sem jornada esperada, como no
+      atestado -- não é Dia Falta, não desconta o DSR e não tira a assiduidade
+      nem o V.A;
+    - suspensão (o nome tem a palavra "suspensão", escolha do usuário em
+      09/12/2026): não abona. Suspensão disciplinar não é paga (CLT art. 474),
       então o dia continua com jornada e, sem batida, é Dia Falta (desconta o
       dia e o DSR e tira a assiduidade). Só deixa de aparecer como pendência
-      de correção: o espelho mostra "Suspensão".
+      de correção: o espelho mostra o nome da justificativa.
     """
-    TIPO_CHOICES = [
-        ('afastamento', 'Afastamento'),
-        ('ferias', 'Férias'),
-        ('licenca', 'Licença'),
-        ('suspensao', 'Suspensão'),
-        ('outra', 'Outra'),
-    ]
-    TIPOS_QUE_NAO_ABONAM = frozenset({'suspensao'})
-
     nome = models.CharField(max_length=100, help_text='Ex.: Férias coletivas dez/2026, Afastamento INSS.')
-    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES)
-    observacao = models.CharField('Observação', max_length=255, blank=True)
+    # Excluída que ainda tem dias em mês com a folha fechada: sai da aba, mas
+    # esses dias ficam (a folha enviada não pode deixar de bater com o espelho).
+    excluida_em = models.DateTimeField(null=True, blank=True)
 
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)
@@ -457,16 +456,22 @@ class Justificativa(models.Model):
         ordering = ['-atualizado_em']
 
     def __str__(self):
-        return f'{self.nome} ({self.get_tipo_display()})'
+        return f'{self.nome} (excluída)' if self.excluida_em else self.nome
+
+    @staticmethod
+    def nome_e_de_suspensao(nome):
+        """O nome tem "suspensão" (sem ligar para acento ou maiúscula): a justificativa desconta como falta."""
+        sem_acento = unicodedata.normalize('NFKD', nome or '').encode('ascii', 'ignore').decode()
+        return 'suspens' in sem_acento.casefold()
 
     @property
     def abona(self):
-        return self.tipo not in self.TIPOS_QUE_NAO_ABONAM
+        return not self.nome_e_de_suspensao(self.nome)
 
     @property
     def rotulo(self):
-        """O que aparece no dia do espelho: o tipo, ou o nome quando o tipo é "Outra"."""
-        return self.nome if self.tipo == 'outra' else self.get_tipo_display()
+        """O que aparece no dia do espelho: o nome da justificativa."""
+        return self.nome
 
     def clean(self):
         self.nome = ' '.join((self.nome or '').split())

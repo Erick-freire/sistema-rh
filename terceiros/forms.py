@@ -34,6 +34,7 @@ class DadosEmpresaForm(forms.ModelForm):
     # caracteres contra os 9 do campo). Por isso a folga aqui.
     cnpj = forms.CharField(max_length=20, label='CNPJ')
     cep = forms.CharField(max_length=12, label='CEP')
+    sem_numero = forms.BooleanField(required=False, label='S/N')
 
     class Meta:
         model = EmpresaTerceira
@@ -47,6 +48,17 @@ class DadosEmpresaForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # Todos os campos da empresa são obrigatórios, nome fantasia inclusive.
+        self.fields['nome_fantasia'].required = True
+        # O número também, mas pode ser trocado pela caixa "S/N" ao lado: por
+        # isso a checagem fica no `clean`. O `required` do HTML continua -- com
+        # a caixa marcada o campo fica desabilitado e o navegador não cobra.
+        self.fields['numero'].required = False
+        self.fields['numero'].widget.attrs['required'] = True
+        if self.instance.numero == EmpresaTerceira.SEM_NUMERO:
+            self.initial['sem_numero'] = True
+            self.initial['numero'] = ''
+
         # Fechado o cadastro inicial, o CNPJ trava: o contrato já foi gerado com
         # ele, e mudar aqui deixaria o PDF emitido divergindo do cadastro. Quem
         # corrige é o RH. `disabled` é o que garante isso de fato -- o Django
@@ -69,6 +81,13 @@ class DadosEmpresaForm(forms.ModelForm):
             raise forms.ValidationError(
                 f'Este CNPJ já está cadastrado para "{existente.razao_social}".'
             )
+        # O CNPJ é o login da empresa: não pode coincidir com o de outra conta.
+        logins = User.objects.filter(username=cnpj)
+        responsavel = getattr(self.instance, 'responsavel', None) if self.instance.pk else None
+        if responsavel is not None:
+            logins = logins.exclude(pk=responsavel.user_id)
+        if logins.exists():
+            raise forms.ValidationError('Este CNPJ já é usado como login no sistema.')
         return cnpj
 
     def clean_cep(self):
@@ -77,12 +96,21 @@ class DadosEmpresaForm(forms.ModelForm):
             raise forms.ValidationError('CEP deve ter 8 dígitos.')
         return cep
 
+    def clean(self):
+        cleaned_data = super().clean()
+        numero = (cleaned_data.get('numero') or '').strip()
+        if cleaned_data.get('sem_numero') or numero.upper().replace(' ', '') in ('S/N', 'SN'):
+            cleaned_data['numero'] = EmpresaTerceira.SEM_NUMERO
+        elif not numero:
+            self.add_error('numero', 'Informe o número ou marque S/N.')
+        return cleaned_data
+
 
 class CadastroEmpresaForm(DadosEmpresaForm):
     """
     Cadastro inicial feito pelo RH: dados da empresa e o mínimo do responsável
-    (nome + CPF, que vira o login). O resto dos dados do representante legal é
-    preenchido pelo próprio responsável no primeiro acesso.
+    (nome + CPF). O login da empresa é o CNPJ. O resto dos dados do
+    representante legal é preenchido pelo próprio responsável no primeiro acesso.
     """
 
     responsavel_nome = forms.CharField(max_length=200, label='Nome do responsável')
@@ -94,10 +122,6 @@ class CadastroEmpresaForm(DadosEmpresaForm):
             raise forms.ValidationError('CPF deve ter 11 dígitos.')
         if ResponsavelTerceiro.objects.filter(cpf=cpf).exists():
             raise forms.ValidationError('Já existe um responsável cadastrado com este CPF.')
-        # O CPF vira o username, e o mesmo CPF já pode estar em uso por um
-        # colaborador CLT -- barrar aqui evita estourar no create_user.
-        if User.objects.filter(username=cpf).exists():
-            raise forms.ValidationError('Este CPF já é usado como login no sistema.')
         return cpf
 
 

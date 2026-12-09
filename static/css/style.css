@@ -2309,6 +2309,18 @@ form .login-campo input#password { padding-right: 46px; }
 .folha-escolha__sub { display: block; font-size: 0.78rem; color: var(--color-text-muted); overflow-wrap: anywhere; }
 
 /* Aba Justificativas (folha/templates/folha/justificativa.html): tabela de pessoas e dias, editável. */
+.justificativa-cabecalho { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.justificativa-cabecalho form { margin: 0; }
+.justificativa-tabela__cabecalho { flex-wrap: wrap; gap: 10px; }
+.justificativa-busca {
+    width: 220px;
+    max-width: 100%;
+    padding: 6px 10px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    font: inherit;
+    font-size: 0.85rem;
+}
 .justificativa-tabela td { vertical-align: middle; }
 .justificativa-tabela .justificativa-tabela__marca { width: 32px; text-align: center; }
 .justificativa-tabela__nome { display: block; font-weight: 600; white-space: normal; }
@@ -2358,6 +2370,7 @@ form .login-campo input#password { padding-right: 46px; }
 .batidas-corrigiveis { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .batidas-corrigiveis a { text-decoration: underline dotted; }
 .ajustes-diarios__acoes { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; }
+.ajustes-diarios__acoes > form { margin: 0; }
 
 /* Espelho dia a dia editável: cada batida é uma caixa de texto, um "Salvar" grava todas */
 .batida-input {
@@ -2376,6 +2389,19 @@ form .login-campo input#password { padding-right: 46px; }
 /* ---------- Miniatura do horário e Novo horário (ponto/templates/ponto/_miniatura_horario.html) ---------- */
 
 .jornada-vigente { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+/* Número do endereço + caixa "S/N" ao lado (terceiros). */
+.campo-numero { display: flex; align-items: center; gap: 12px; }
+.campo-numero input[type="text"] { flex: 1; min-width: 0; }
+.campo-numero input[type="text"]:disabled { background-color: var(--color-neutral-bg); }
+form label.campo-numero__sn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
 .campo-com-botao { display: flex; gap: 8px; }
 .campo-com-botao select { flex: 1; min-width: 0; }
 .campo-com-botao .btn-outline { padding: 0 14px; }

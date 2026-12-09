@@ -43,11 +43,6 @@ from .models import (
     ResponsavelTerceiro,
 )
 
-STATUS_EM_ANDAMENTO = [
-    'pendente_cadastro', 'aguardando_contrato', 'aguardando_assinatura', 'em_validacao',
-]
-
-
 class FalhaNaGeracaoDoPdf(Exception):
     """Aborta a transação da geração de contrato quando o xhtml2pdf falha."""
 
@@ -58,9 +53,9 @@ class FalhaNaGeracaoDoPdf(Exception):
 @papel_required('rh', 'dp')
 def listar_empresas_view(request):
     busca = request.GET.get('busca', '').strip()
-    status_filtro = request.GET.get('status', 'em_andamento')
+    status_filtro = request.GET.get('status', 'ativo')
 
-    empresas = EmpresaTerceira.objects.select_related('responsavel')
+    empresas = EmpresaTerceira.objects.select_related('responsavel__user')
 
     if busca:
         empresas = empresas.filter(
@@ -69,21 +64,21 @@ def listar_empresas_view(request):
             | Q(cnpj__icontains=busca)
         )
 
-    if status_filtro == 'ativo':
-        empresas = empresas.filter(status='ativo')
-    elif status_filtro == 'inativo':
+    # Não há aba "em andamento": quem ainda não fechou o cadastro aparece entre
+    # as ativas, com o indicador de pendência na linha.
+    status_ativas = EmpresaTerceira.STATUS_CADASTRO_PENDENTE + ['ativo']
+    if status_filtro == 'inativo':
         empresas = empresas.filter(status='inativo')
     else:
-        status_filtro = 'em_andamento'
-        empresas = empresas.filter(status__in=STATUS_EM_ANDAMENTO)
+        status_filtro = 'ativo'
+        empresas = empresas.filter(status__in=status_ativas)
 
     # `order_by` explícito: o `Meta.ordering` do model não vale em consulta com
     # annotate/GROUP BY, e sem ordem a paginação fica instável entre páginas.
     empresas = empresas.annotate(total_colaboradores=Count('colaboradores')).order_by('razao_social')
 
     contagens = EmpresaTerceira.objects.aggregate(
-        em_andamento=Count('pk', filter=Q(status__in=STATUS_EM_ANDAMENTO)),
-        ativos=Count('pk', filter=Q(status='ativo')),
+        ativos=Count('pk', filter=Q(status__in=status_ativas)),
         inativos=Count('pk', filter=Q(status='inativo')),
     )
 
@@ -94,7 +89,6 @@ def listar_empresas_view(request):
         'pagina': pagina,
         'busca': busca,
         'status_filtro': status_filtro,
-        'contagem_em_andamento': contagens['em_andamento'],
         'contagem_ativos': contagens['ativos'],
         'contagem_inativos': contagens['inativos'],
     })
@@ -102,14 +96,10 @@ def listar_empresas_view(request):
 
 @login_required
 @papel_required('rh', 'dp')
-@never_cache  # mostra a senha gerada: o "voltar" do navegador não pode reexibi-la
 def cadastrar_empresa_view(request):
     if request.method == 'POST':
         form = CadastroEmpresaForm(request.POST)
         if form.is_valid():
-            senha_gerada = secrets.token_urlsafe(9)
-            cpf = form.cleaned_data['responsavel_cpf']
-
             # Empresa, usuário e responsável nascem juntos ou nenhum nasce: uma
             # empresa sem responsável ficaria travada em `pendente_cadastro` sem
             # ninguém capaz de completar o cadastro.
@@ -118,25 +108,46 @@ def cadastrar_empresa_view(request):
                 empresa.status = 'pendente_cadastro'
                 empresa.save()
 
-                user = User.objects.create_user(username=cpf, password=senha_gerada)
+                # O login da empresa é o CNPJ. A conta nasce sem senha: o acesso
+                # só passa a existir quando o RH clica em "Gerar acesso", na tela
+                # seguinte -- é lá que a senha provisória aparece.
+                user = User(username=empresa.cnpj)
+                user.set_unusable_password()
+                user.save()
 
                 ResponsavelTerceiro.objects.create(
                     empresa=empresa,
                     user=user,
                     nome=form.cleaned_data['responsavel_nome'],
-                    cpf=cpf,
+                    cpf=form.cleaned_data['responsavel_cpf'],
                     senha_provisoria=True,
                 )
 
-            return render(request, 'terceiros/rh/credenciais_geradas.html', {
-                'empresa': empresa,
-                'username': user.username,
-                'senha_gerada': senha_gerada,
-            })
+            return redirect('terceiros:empresa_cadastrada', empresa_id=empresa.id)
     else:
         form = CadastroEmpresaForm()
 
     return render(request, 'terceiros/rh/cadastrar_empresa.html', {'form': form})
+
+
+@login_required
+@papel_required('rh', 'dp')
+def empresa_cadastrada_view(request, empresa_id):
+    """Passo logo depois do cadastro: oferece gerar o acesso da empresa."""
+    empresa = get_object_or_404(
+        EmpresaTerceira.objects.select_related('responsavel__user'), id=empresa_id
+    )
+    responsavel = getattr(empresa, 'responsavel', None)
+
+    # Acesso já gerado (ou empresa sem responsável): este passo não tem mais o
+    # que oferecer, e a senha não pode ser mostrada de novo.
+    if responsavel is None or responsavel.acesso_gerado:
+        return redirect('terceiros:detalhe_empresa', empresa_id=empresa.id)
+
+    return render(request, 'terceiros/rh/empresa_cadastrada.html', {
+        'empresa': empresa,
+        'responsavel': responsavel,
+    })
 
 
 def _pode_analisar_documentos(empresa):
@@ -199,12 +210,19 @@ def detalhe_empresa_view(request, empresa_id):
 @require_POST
 @never_cache  # mostra a senha gerada: o "voltar" do navegador não pode reexibi-la
 def resetar_senha_responsavel_view(request, empresa_id):
+    """
+    "Gerar acesso" (conta ainda sem senha, logo após o cadastro) e "Gerar nova
+    senha" (conta que já tinha acesso) são a mesma ação: grava uma senha
+    provisória e mostra login e senha uma única vez.
+    """
     empresa = get_object_or_404(EmpresaTerceira, id=empresa_id)
     responsavel = getattr(empresa, 'responsavel', None)
 
     if responsavel is None:
         messages.error(request, 'Esta empresa não tem responsável cadastrado.')
         return redirect('terceiros:detalhe_empresa', empresa_id=empresa.id)
+
+    primeiro_acesso = not responsavel.acesso_gerado
 
     senha_gerada = secrets.token_urlsafe(9)
     responsavel.user.set_password(senha_gerada)
@@ -214,9 +232,10 @@ def resetar_senha_responsavel_view(request, empresa_id):
 
     return render(request, 'terceiros/rh/credenciais_geradas.html', {
         'empresa': empresa,
+        # Só dígitos, como está gravado: o RH copia e cola sem precisar limpar.
         'username': responsavel.user.username,
         'senha_gerada': senha_gerada,
-        'reset_senha': True,
+        'reset_senha': not primeiro_acesso,
     })
 
 
@@ -694,6 +713,8 @@ def minha_empresa_view(request):
     empresa = responsavel.empresa
 
     if request.method == 'POST':
+        # Antes do `is_valid`, que já copia o POST para a instância.
+        cnpj_anterior = empresa.cnpj
         form_empresa = DadosEmpresaForm(request.POST, instance=empresa)
         form_responsavel = DadosResponsavelForm(request.POST, instance=responsavel)
 
@@ -701,8 +722,19 @@ def minha_empresa_view(request):
         responsavel_ok = form_responsavel.is_valid()
 
         if empresa_ok and responsavel_ok:
-            form_empresa.save()
-            responsavel = form_responsavel.save()
+            cnpj_mudou = form_empresa.cleaned_data['cnpj'] != cnpj_anterior
+            with transaction.atomic():
+                empresa = form_empresa.save()
+                responsavel = form_responsavel.save()
+                # O CNPJ é o login: corrigido o CNPJ, o login acompanha.
+                if cnpj_mudou:
+                    responsavel.user.username = empresa.cnpj
+                    responsavel.user.save(update_fields=['username'])
+            if cnpj_mudou:
+                messages.info(
+                    request,
+                    f'O CNPJ é o seu login: a partir de agora, entre com {empresa.cnpj_formatado}.',
+                )
 
             # Mesma transição de sempre: completar os dados do representante é o
             # que libera o RH a gerar o contrato.

@@ -1,8 +1,10 @@
 """
 Aba "Justificativas" do fechamento (pedido do usuário em 24/11/2026):
-lançamento em massa de afastamento, férias, licença, suspensão... Funciona
-como a matriz de EPI: o RH cria a justificativa e, ao abri-la, coloca e tira
-pessoas em massa, cada uma com o período (De/Até) em que a justificativa vale.
+lançamento em massa de afastamento, férias, licença, suspensão, curso...
+Funciona como a matriz de EPI: o RH cria a justificativa (só o nome, que é o
+que o espelho mostra nos dias) e, ao abri-la, coloca e tira pessoas em massa,
+cada uma com o período (De/Até) em que a justificativa vale. A justificativa
+nunca se encerra: fica até ser excluída; quem passou dos seus dias sai da tabela.
 
 Os dias passam a valer no espelho na hora (`ponto.calculos._dias_justificados`),
 e as linhas dessas pessoas nos fechamentos ABERTOS que os dias tocam ficam
@@ -26,7 +28,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
 
 from funcionarios.decorators import papel_required
 
@@ -138,22 +140,18 @@ def justificativas_view(request):
         messages.success(request, f'Justificativa criada: {justificativa.nome}. Agora coloque nela as pessoas e os dias.')
         return redirect('folha:justificativa', justificativa_id=justificativa.id)
 
+    # Nunca se encerra: fica na lista até ser excluída. Quem já passou dos seus dias não conta.
     hoje = timezone.localdate()
-    justificativas = Justificativa.objects.annotate(
-        total_pessoas=Count('periodos__funcionario', distinct=True),
-        total_periodos=Count('periodos'),
+    vigentes = Q(periodos__data_fim__gte=hoje)
+    justificativas = Justificativa.objects.filter(excluida_em__isnull=True).annotate(
+        total_pessoas=Count('periodos__funcionario', filter=vigentes, distinct=True),
         em_vigor=Count('periodos', filter=Q(periodos__data_inicio__lte=hoje, periodos__data_fim__gte=hoje)),
-        primeiro_dia=Min('periodos__data_inicio'),
-        ultimo_dia=Max('periodos__data_fim'),
+        primeiro_dia=Min('periodos__data_inicio', filter=vigentes),
+        ultimo_dia=Max('periodos__data_fim', filter=vigentes),
     )
-    # Encerrada: todos os períodos já terminaram. Fica recolhida para a lista não crescer sem fim.
-    abertas, encerradas = [], []
-    for justificativa in justificativas:
-        (encerradas if justificativa.ultimo_dia and justificativa.ultimo_dia < hoje else abertas).append(justificativa)
     return render(request, 'folha/justificativas.html', {
         'form': form,
-        'abertas': abertas,
-        'encerradas': encerradas,
+        'justificativas': justificativas,
     })
 
 
@@ -161,44 +159,23 @@ def justificativas_view(request):
 
 @login_required
 @papel_required('rh', 'dp')
+@require_GET
 def justificativa_view(request, justificativa_id):
-    """A tabela (pessoa, De, Até), a escolha de quem colocar e o nome/tipo, editáveis."""
-    justificativa = get_object_or_404(Justificativa, id=justificativa_id)
-    if request.method == 'POST':
-        abonava = justificativa.abona
-        form = JustificativaForm(request.POST, instance=justificativa)
-        if form.is_valid():
-            # Trocar suspensão por outro tipo (ou o contrário) muda o desconto de todos os dias da lista.
-            mudou_o_efeito = form.instance.abona != abonava
-            periodos = list(justificativa.periodos.values_list('funcionario_id', 'data_inicio', 'data_fim'))
-            fechados = competencias_fechadas(*[(inicio, fim) for _, inicio, fim in periodos]) if mudou_o_efeito else []
-            restritos = (
-                justificativa.periodos.exclude(funcionario__in=_alteraveis(request)).exists() if mudou_o_efeito else False
-            )
-            if fechados or restritos:
-                # O form fica no fim da página: o aviso no topo diz por que nada mudou.
-                erro = mensagem_folha_fechada(fechados) if fechados else (
-                    'A lista tem quem você não pode alterar.'
-                )
-                form.add_error('tipo', erro)
-                messages.error(request, f'O tipo não mudou. {erro}')
-            else:
-                justificativa = form.save(commit=False)
-                justificativa.atualizado_por = request.user
-                justificativa.save()
-                texto = f'Justificativa atualizada: {justificativa.nome} ({justificativa.get_tipo_display()}).'
-                if mudou_o_efeito:
-                    texto += ' ' + _aviso_recalculo(_marcar_recalculo(periodos))
-                messages.success(request, texto)
-                return redirect('folha:justificativa', justificativa_id=justificativa.id)
-        justificativa.refresh_from_db()  # o título da página fica com o que está gravado
-    else:
-        form = JustificativaForm(instance=justificativa)
-
+    """
+    A tabela (pessoa, De, Até) e a escolha de quem colocar. Na tabela só fica
+    quem ainda tem dias por vir: quem já passou do último dia sai dela sozinho
+    e não aparece mais na tela (pedido do usuário em 09/12/2026). O período
+    continua gravado: o espelho daqueles dias depende dele.
+    """
+    justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
+    hoje = timezone.localdate()
     alteraveis = set(_alteraveis(request).values_list('id', flat=True))
     meses_fechados = set(Fechamento.objects.filter(status='fechado').values_list('competencia', flat=True))
     linhas = []
-    for periodo in justificativa.periodos.select_related('funcionario__setor', 'lancado_por__usuario__funcionario'):
+    for periodo in (
+        justificativa.periodos.filter(data_fim__gte=hoje)
+        .select_related('funcionario__setor', 'lancado_por__usuario__funcionario')
+    ):
         travado = any(mes in meses_fechados for mes in _meses(periodo.data_inicio, periodo.data_fim))
         linhas.append({
             'periodo': periodo,
@@ -208,7 +185,6 @@ def justificativa_view(request, justificativa_id):
             'lancado_por': _quem(periodo.lancado_por) if periodo.lancado_por_id else '',
         })
 
-    hoje = timezone.localdate()
     na_justificativa = {linha['periodo'].funcionario_id for linha in linhas}
     # A outra justificativa em vigor ou por vir de cada um: colocar aqui nesses dias tira a pessoa de lá.
     em_outra = {}
@@ -224,7 +200,6 @@ def justificativa_view(request, justificativa_id):
     return render(request, 'folha/justificativa.html', {
         'justificativa': justificativa,
         'quadros': request.session.pop(_chave_quadros(justificativa), []),
-        'form': form,
         'linhas': linhas,
         'pessoas': len(na_justificativa),
         'em_vigor': sum(1 for linha in linhas if linha['periodo'].data_inicio <= hoje <= linha['periodo'].data_fim),
@@ -244,7 +219,7 @@ def colocar_na_justificativa_view(request, justificativa_id):
     outra justificativa nesses dias sai dela nesses dias; se já está nesta, os
     períodos que se cruzam viram um só.
     """
-    justificativa = get_object_or_404(Justificativa, id=justificativa_id)
+    justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
     voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
     inicio, fim = _ler_data(request.POST.get('data_inicio')), _ler_data(request.POST.get('data_fim'))
     if not (inicio and fim):
@@ -336,7 +311,7 @@ def periodos_da_justificativa_view(request, justificativa_id):
     Linhas de mês com a folha fechada ou de quem esta conta não altera ficam como estão.
     Datas que passam a cruzar outra justificativa da pessoa passam por cima dela.
     """
-    justificativa = get_object_or_404(Justificativa, id=justificativa_id)
+    justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
     voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
     acao = request.POST.get('acao')
     marcados = set(request.POST.getlist('periodo'))
@@ -409,27 +384,57 @@ def periodos_da_justificativa_view(request, justificativa_id):
 @papel_required('rh', 'dp')
 @require_POST
 def excluir_justificativa_view(request, justificativa_id):
-    justificativa = get_object_or_404(Justificativa, id=justificativa_id)
-    periodos = list(justificativa.periodos.values_list('funcionario_id', 'data_inicio', 'data_fim'))
-    fechados = competencias_fechadas(*[(inicio, fim) for _, inicio, fim in periodos])
-    if fechados:
-        messages.error(
-            request,
-            f'{justificativa.nome} tem dias em meses com a folha fechada ({", ".join(f.competencia_extenso for f in fechados)}) '
-            'e não pode ser excluída: o espelho deixaria de bater com a folha enviada.',
-        )
-        return redirect('folha:justificativa', justificativa_id=justificativa.id)
+    """
+    A justificativa nunca se encerra: só sai da aba quando é excluída. Os dias
+    em mês com a folha fechada não podem mudar, então:
+    - linha toda em meses abertos (ou sem fechamento): sai, e o espelho volta a
+      mostrar falta onde não houver batida;
+    - linha toda em meses fechados: fica, e a justificativa só some da aba
+      (`excluida_em`): o espelho daqueles dias continua mostrando o nome dela;
+    - linha que vai de um mês fechado a um aberto: impede a exclusão (o RH
+      reabre o fechamento ou ajusta a linha antes).
+    """
+    justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
+    voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
     # Quem esta conta não altera não pode sair junto com a exclusão.
     restritos = justificativa.periodos.exclude(funcionario__in=_alteraveis(request)).count()
     if restritos:
+        messages.error(request, f'{justificativa.nome} tem {restritos} linha(s) de quem você não pode alterar.')
+        return voltar
+
+    meses_fechados = set(Fechamento.objects.filter(status='fechado').values_list('competencia', flat=True))
+    apagar, manter, divididos = [], [], []
+    for periodo in justificativa.periodos.select_related('funcionario'):
+        fechados = [mes in meses_fechados for mes in _meses(periodo.data_inicio, periodo.data_fim)]
+        if all(fechados):
+            manter.append(periodo)
+        elif any(fechados):
+            divididos.append(periodo)
+        else:
+            apagar.append(periodo)
+    if divididos:
+        nomes = ', '.join(f'{periodo.funcionario.nome} ({periodo.descricao_periodo})' for periodo in divididos)
         messages.error(
             request,
-            f'{justificativa.nome} tem {restritos} linha(s) de quem você não pode alterar.',
+            f'{justificativa.nome} não pode ser excluída: {nomes} tem dias em mês com a folha fechada e em mês aberto. '
+            'O RH precisa reabrir o fechamento antes.',
         )
-        return redirect('folha:justificativa', justificativa_id=justificativa.id)
+        return voltar
+
     nome = justificativa.nome
-    justificativa.delete()  # os períodos saem junto
-    messages.success(
-        request, f'Justificativa excluída: {nome} ({len(periodos)} linha(s)). ' + _aviso_recalculo(_marcar_recalculo(periodos)),
-    )
+    recalcular = [(periodo.funcionario_id, periodo.data_inicio, periodo.data_fim) for periodo in apagar]
+    with transaction.atomic():
+        if manter:
+            PeriodoJustificado.objects.filter(id__in=[periodo.id for periodo in apagar]).delete()
+            justificativa.excluida_em = timezone.now()
+            _tocar(justificativa, request)
+            justificativa.save(update_fields=['excluida_em'])
+        else:
+            justificativa.delete()  # os períodos saem junto
+    texto = f'Justificativa excluída: {nome}.'
+    if manter:
+        texto += f' {len(manter)} linha(s) de meses com a folha fechada continuam no espelho.'
+    if recalcular:
+        texto += ' ' + _aviso_recalculo(_marcar_recalculo(recalcular))
+    messages.success(request, texto)
     return redirect('folha:justificativas')

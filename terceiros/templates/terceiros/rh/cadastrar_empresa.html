@@ -16,9 +16,9 @@ Nova empresa terceira
         <span class="card__title">Dados da empresa prestadora</span>
     </div>
     <p style="color: var(--color-text-muted); font-size: 0.88rem; margin-bottom: 20px;">
-        O responsável completa os dados dele (RG, estado civil, profissão e endereço) no primeiro acesso.
-        O cadastro fica <strong>aguardando o responsável</strong> até isso ser feito — só depois o contrato
-        pode ser gerado.
+        Todos os campos são obrigatórios. Depois de cadastrar, você gera o acesso da empresa — o login é o CNPJ.
+        O responsável completa os dados dele (RG, estado civil, profissão e endereço) no primeiro acesso;
+        até lá o cadastro fica <strong>pendente</strong>, e só depois o contrato pode ser gerado.
     </p>
 
     <form method="post">
@@ -32,13 +32,14 @@ Nova empresa terceira
                 {{ form.razao_social.errors }}
             </div>
             <div>
-                <label for="{{ form.nome_fantasia.id_for_label }}">Nome fantasia (opcional)</label>
+                <label for="{{ form.nome_fantasia.id_for_label }}">Nome fantasia</label>
                 {{ form.nome_fantasia }}
                 {{ form.nome_fantasia.errors }}
             </div>
             <div>
                 <label for="{{ form.cnpj.id_for_label }}">CNPJ</label>
                 {{ form.cnpj }}
+                <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 4px;">Será o login da empresa no sistema.</p>
                 {{ form.cnpj.errors }}
             </div>
         </div>
@@ -51,9 +52,7 @@ Nova empresa terceira
                 {{ form.logradouro.errors }}
             </div>
             <div>
-                <label for="{{ form.numero.id_for_label }}">Número</label>
-                {{ form.numero }}
-                {{ form.numero.errors }}
+                {% include 'terceiros/_campo_numero.html' with campo=form.numero sem_numero=form.sem_numero %}
             </div>
             <div>
                 <label for="{{ form.bairro.id_for_label }}">Bairro</label>
@@ -87,13 +86,12 @@ Nova empresa terceira
             <div>
                 <label for="{{ form.responsavel_cpf.id_for_label }}">CPF</label>
                 {{ form.responsavel_cpf }}
-                <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 4px;">Será usado como login do responsável.</p>
                 {{ form.responsavel_cpf.errors }}
             </div>
         </div>
 
         <div style="display: flex; gap: 12px; margin-top: 20px;">
-            <button type="submit" class="btn-primario">Cadastrar e gerar acesso</button>
+            <button type="submit" class="btn-primario">Cadastrar empresa</button>
             <a href="{% url 'terceiros:listar_empresas' %}" class="btn-outline">Cancelar</a>
         </div>
     </form>

@@ -27,6 +27,23 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
+    // Número do endereço com a caixa "S/N": marcada, o campo trava vazio e o
+    // servidor grava "S/N" (um campo desabilitado nem vai no POST).
+    document.querySelectorAll('[data-sem-numero]').forEach(function (caixa) {
+        var campo = document.getElementById(caixa.dataset.semNumero);
+        if (!campo) return;
+        function sincroniza() {
+            campo.disabled = caixa.checked;
+            campo.placeholder = caixa.checked ? 'S/N' : '';
+            if (caixa.checked) campo.value = '';
+        }
+        caixa.addEventListener('change', function () {
+            sincroniza();
+            if (!caixa.checked) campo.focus();
+        });
+        sincroniza();
+    });
+
     document.querySelectorAll('[data-toggle-alvo]').forEach(function (botao) {
         var textoOriginal = botao.textContent;
         botao.addEventListener('click', function () {

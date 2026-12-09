@@ -1,0 +1,11 @@
+{# Status na lista do RH: cadastro ainda não fechado aparece entre as ativas, marcado como pendente, com a etapa embaixo (`sem_etapa`: só o selo, curto, no card do mobile). #}
+{% if empresa.cadastro_pendente %}
+<span class="badge-status badge-status--pendente" title="{{ empresa.get_status_display }}">{% if sem_etapa %}Pendente{% else %}Cadastro pendente{% endif %}</span>
+{% if not sem_etapa %}
+<div style="font-size: 0.75rem; color: var(--color-text-muted); margin-top: 4px;">
+    {% if empresa.status == 'pendente_cadastro' and empresa.responsavel and not empresa.responsavel.acesso_gerado %}Acesso ainda não gerado{% else %}{{ empresa.get_status_display }}{% endif %}
+</div>
+{% endif %}
+{% else %}
+<span class="badge-status badge-status--{{ empresa.status }}">{{ empresa.get_status_display }}</span>
+{% endif %}

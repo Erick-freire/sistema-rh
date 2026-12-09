@@ -48,7 +48,7 @@ Minha Empresa
                 {{ form_empresa.razao_social.errors }}
             </div>
             <div class="span-2">
-                <label for="{{ form_empresa.nome_fantasia.id_for_label }}">Nome fantasia (opcional)</label>
+                <label for="{{ form_empresa.nome_fantasia.id_for_label }}">Nome fantasia</label>
                 {{ form_empresa.nome_fantasia }}
                 {{ form_empresa.nome_fantasia.errors }}
             </div>
@@ -61,6 +61,7 @@ Minha Empresa
                 </p>
                 {% else %}
                 {{ form_empresa.cnpj }}
+                <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 4px;">É também o seu login no sistema.</p>
                 {{ form_empresa.cnpj.errors }}
                 {% endif %}
             </div>
@@ -75,9 +76,7 @@ Minha Empresa
                 {{ form_empresa.logradouro.errors }}
             </div>
             <div>
-                <label for="{{ form_empresa.numero.id_for_label }}">Número</label>
-                {{ form_empresa.numero }}
-                {{ form_empresa.numero.errors }}
+                {% include 'terceiros/_campo_numero.html' with campo=form_empresa.numero sem_numero=form_empresa.sem_numero %}
             </div>
             <div>
                 <label for="{{ form_empresa.bairro.id_for_label }}">Bairro</label>

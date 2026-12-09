@@ -28,6 +28,15 @@ class EmpresaTerceira(models.Model):
         ('inativo', 'Inativo'),
     ]
 
+    # Gravado no `numero` quando o endereço não tem número (opção "S/N" do formulário).
+    SEM_NUMERO = 'S/N'
+
+    # Etapas do cadastro, sem o "ativo"/"inativo". Na lista do RH elas aparecem
+    # junto das ativas, marcadas como pendentes.
+    STATUS_CADASTRO_PENDENTE = [
+        'pendente_cadastro', 'aguardando_contrato', 'aguardando_assinatura', 'em_validacao',
+    ]
+
     razao_social = models.CharField(max_length=200)
     nome_fantasia = models.CharField(max_length=200, blank=True)
     cnpj = models.CharField(max_length=18, unique=True)
@@ -76,9 +85,15 @@ class EmpresaTerceira(models.Model):
         return f'{digitos[:5]}-{digitos[5:]}'
 
     @property
+    def cadastro_pendente(self):
+        return self.status in self.STATUS_CADASTRO_PENDENTE
+
+    @property
     def endereco_completo(self):
         logradouro = self.logradouro
-        if self.numero:
+        if self.numero == self.SEM_NUMERO:
+            logradouro = f'{logradouro}, {self.SEM_NUMERO}'
+        elif self.numero:
             logradouro = f'{logradouro}, n. {self.numero}'
         return f'{logradouro}, {self.bairro}, {self.cidade}/{self.estado}, CEP: {self.cep_formatado}'
 
@@ -209,6 +224,14 @@ class ResponsavelTerceiro(models.Model):
 
     def dados_completos(self):
         return all(getattr(self, campo) for campo in self.CAMPOS_OBRIGATORIOS_CONTRATO)
+
+    @property
+    def acesso_gerado(self):
+        """
+        A conta nasce sem senha junto com a empresa; o acesso só existe depois
+        que o RH clica em "Gerar acesso" e recebe a senha provisória.
+        """
+        return self.user.has_usable_password()
 
 
 class ClausulaContratual(models.Model):

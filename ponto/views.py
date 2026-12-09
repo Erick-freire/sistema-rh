@@ -17,7 +17,7 @@ from django.views.decorators.http import require_POST
 
 from funcionarios import notificacoes
 from funcionarios.decorators import papel_required
-from funcionarios.forms import TIPOS_DE_JUSTIFICATIVA, AtestadoForm
+from funcionarios.forms import AtestadoForm
 from funcionarios.models import MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.perfis import usuario_de
 
@@ -1126,7 +1126,7 @@ def excluir_troca_de_dia_view(request, troca_id):
 # ficou com o ponto a corrigir naquele dia (marcação ímpar, sem batidas,
 # falta/atraso -- o mesmo critério do "Pedir correção" do colaborador, ver
 # `situacao_do_dia`). Dali mesmo lança a batida, corrige uma existente ou
-# abona o dia com atestado/outra justificativa. Hoje não entra: o dia ainda
+# lança atestado no dia. Hoje não entra: o dia ainda
 # não terminou e `situacao_do_dia` nunca o marca como pendência.
 
 def _pendencias_do_dia(request, dia, setor=None):
@@ -1186,7 +1186,6 @@ def ajustes_diarios_view(request):
         'url_dia_seguinte': f'?data={(dia + timedelta(days=1)).isoformat()}{parametros_setor}' if dia < ontem else None,
         # O espelho do mês do dia, para quem quiser ver o contexto da pessoa.
         'mes_inicio': dia.replace(day=1).isoformat(),
-        'tipos_justificativa': TIPOS_DE_JUSTIFICATIVA,
     })
 
 

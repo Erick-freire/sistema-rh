@@ -1,0 +1,10 @@
+{# Número do endereço com a opção "S/N": marcada, o campo de texto trava (ver `ui.js`) e o formulário grava "S/N". #}
+<label for="{{ campo.id_for_label }}">Número</label>
+<div class="campo-numero">
+    {{ campo }}
+    <label class="campo-numero__sn" for="{{ sem_numero.id_for_label }}">
+        <input type="checkbox" name="{{ sem_numero.html_name }}" id="{{ sem_numero.id_for_label }}" data-sem-numero="{{ campo.id_for_label }}"{% if sem_numero.value %} checked{% endif %}>
+        S/N
+    </label>
+</div>
+{{ campo.errors }}

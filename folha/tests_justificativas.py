@@ -1,4 +1,4 @@
-"""Aba Justificativas do fechamento: afastamento, férias, licença, suspensão... em massa."""
+"""Aba Justificativas do fechamento: afastamento, férias, licença, suspensão, curso... em massa."""
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -18,9 +18,9 @@ from .models import Fechamento, Justificativa, PeriodoJustificado
 from .tests import AGOSTO, BaseFolhaTestCase, _horario_util
 
 
-def _justificativa(tipo='ferias', nome='Férias coletivas', *periodos):
+def _justificativa(nome='Férias coletivas', *periodos):
     """`periodos`: (funcionario, início, fim)."""
-    justificativa = Justificativa.objects.create(nome=nome, tipo=tipo)
+    justificativa = Justificativa.objects.create(nome=nome)
     for funcionario, inicio, fim in periodos:
         PeriodoJustificado.objects.create(
             justificativa=justificativa, funcionario=funcionario, data_inicio=inicio, data_fim=fim,
@@ -33,26 +33,26 @@ def _justificativa(tipo='ferias', nome='Férias coletivas', *periodos):
 
 class JustificativaNoCalculoTests(BaseFolhaTestCase):
     def test_ferias_abonam_os_dias(self):
-        _justificativa('ferias', 'Férias coletivas', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
+        _justificativa('Férias coletivas', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
 
         resultado = calcular_periodo(self.ana, date(2026, 8, 10), date(2026, 8, 14))
 
         for dia in resultado['dias']:
             self.assertFalse(dia['dia_falta'])
             self.assertEqual(dia['segundos_esperados'], 0)
-            self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24)), ('Férias', 'inativo', False))
+            self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24)), ('Férias coletivas', 'inativo', False))
         self.assertEqual(resultado['totais']['dias_falta'], 0)
         self.assertFalse(resultado['totais']['perdeu_assiduidade'])
 
     def test_fechamento_conta_so_as_faltas_fora_da_justificativa(self):
-        _justificativa('afastamento', 'Afastamento INSS', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
+        _justificativa('Afastamento INSS', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
 
         valores = services.calcular_ponto(self.ana, AGOSTO)['valores']
 
         self.assertEqual(valores['faltas_dias'], 15)  # 20 - os 5 dias úteis justificados
 
     def test_mes_todo_justificado_mantem_assiduidade_e_va(self):
-        _justificativa('licenca', 'Licença maternidade', (self.ana, date(2026, 8, 4), date(2026, 8, 31)))
+        _justificativa('Licença maternidade', (self.ana, date(2026, 8, 4), date(2026, 8, 31)))
 
         valores = services.calcular_ponto(self.ana, AGOSTO)['valores']
 
@@ -61,36 +61,43 @@ class JustificativaNoCalculoTests(BaseFolhaTestCase):
         self.assertTrue(valores['vale_alimentacao'])
 
     def test_suspensao_mostra_o_rotulo_mas_continua_descontando(self):
-        _justificativa('suspensao', 'Suspensões 2026', (self.ana, date(2026, 8, 10), date(2026, 8, 11)))
+        _justificativa('Suspensões 2026', (self.ana, date(2026, 8, 10), date(2026, 8, 11)))
 
         resultado = calcular_periodo(self.ana, date(2026, 8, 10), date(2026, 8, 11))
 
         for dia in resultado['dias']:
             self.assertTrue(dia['dia_falta'])
-            self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24)), ('Suspensão', 'rejeitado', False))
+            self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24)), ('Suspensões 2026', 'rejeitado', False))
         self.assertEqual(services.calcular_ponto(self.ana, AGOSTO)['valores']['faltas_dias'], 20)
         self.assertFalse(services.calcular_ponto(self.ana, AGOSTO)['valores']['assiduidade'])
 
-    def test_tipo_outra_mostra_o_nome(self):
-        _justificativa('outra', 'Greve dos ônibus', (self.ana, date(2026, 8, 10), date(2026, 8, 10)))
+    def test_so_o_nome_com_suspensao_desconta(self):
+        for nome, abona in (
+            ('Suspensão disciplinar', False), ('SUSPENSAO', False), ('Suspensões 2026', False),
+            ('Férias coletivas', True), ('Curso NR-35', True), ('Afastamento INSS', True),
+        ):
+            self.assertEqual(Justificativa(nome=nome).abona, abona, nome)
+
+    def test_espelho_mostra_o_nome(self):
+        _justificativa('Greve dos ônibus', (self.ana, date(2026, 8, 10), date(2026, 8, 10)))
 
         dia = calcular_periodo(self.ana, date(2026, 8, 10), date(2026, 8, 10))['dias'][0]
 
         self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24))[0], 'Greve dos ônibus')
 
     def test_pdf_do_espelho_mostra_a_justificativa(self):
-        _justificativa('ferias', 'Férias coletivas', (self.ana, date(2026, 8, 10), date(2026, 8, 10)))
+        _justificativa('Férias coletivas', (self.ana, date(2026, 8, 10), date(2026, 8, 10)))
 
         dados = espelho_pdf.dados_do_espelho(self.ana, date(2026, 8, 10), date(2026, 8, 10))
 
-        self.assertEqual(dados['dias'][0]['observacao'], 'Férias')
+        self.assertEqual(dados['dias'][0]['observacao'], 'Férias coletivas')
         self.assertTrue(dados['dias'][0]['destaque'])
 
 
 class PeriodoJustificadoTests(BaseFolhaTestCase):
     def test_periodos_da_mesma_pessoa_nao_se_cruzam(self):
-        _justificativa('ferias', 'Férias', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
-        outra = Justificativa.objects.create(nome='Afastamento', tipo='afastamento')
+        _justificativa('Férias', (self.ana, date(2026, 8, 10), date(2026, 8, 14)))
+        outra = Justificativa.objects.create(nome='Afastamento')
 
         with self.assertRaisesMessage(ValidationError, 'Já tem Férias de 10/08/2026 a 14/08/2026'):
             PeriodoJustificado(
@@ -102,7 +109,7 @@ class PeriodoJustificadoTests(BaseFolhaTestCase):
         ).full_clean()
 
     def test_fim_antes_do_inicio(self):
-        justificativa = Justificativa.objects.create(nome='Férias', tipo='ferias')
+        justificativa = Justificativa.objects.create(nome='Férias')
         with self.assertRaises(ValidationError):
             PeriodoJustificado(
                 justificativa=justificativa, funcionario=self.ana, data_inicio=date(2026, 8, 14), data_fim=date(2026, 8, 10),
@@ -124,7 +131,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
             salario=Decimal('1000.00'),
         )
         FuncionarioJornada.objects.create(funcionario=self.bruno, data_inicio=date(2026, 7, 1), horario=_horario_util(7002))
-        self.justificativa = Justificativa.objects.create(nome='Férias coletivas', tipo='ferias')
+        self.justificativa = Justificativa.objects.create(nome='Férias coletivas')
 
     def _colocar(self, *funcionarios, de='2026-08-10', ate='2026-08-14'):
         return self.client.post(
@@ -156,19 +163,65 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self.assertContains(resposta, reverse('folha:justificativas'))
 
     def test_criar_abre_a_tabela(self):
-        resposta = self.client.post(reverse('folha:justificativas'), {'nome': '  Afastamento   INSS ', 'tipo': 'afastamento'})
+        resposta = self.client.post(reverse('folha:justificativas'), {'nome': '  Afastamento   INSS '})
 
-        criada = Justificativa.objects.get(tipo='afastamento')
+        criada = Justificativa.objects.get(nome='Afastamento INSS')
         self.assertRedirects(resposta, reverse('folha:justificativa', args=[criada.id]))
-        self.assertEqual(criada.nome, 'Afastamento INSS')
+
+    def test_criar_pede_so_o_nome(self):
+        pagina = self.client.get(reverse('folha:justificativas'))
+
+        self.assertContains(pagina, 'name="nome"')
+        self.assertNotContains(pagina, 'name="tipo"')
+        self.assertNotContains(pagina, 'name="observacao"')
 
     def test_lista_mostra_as_justificativas(self):
+        hoje = timezone.localdate()
+        self._periodo(self.ana, de=hoje, ate=hoje + timedelta(days=4))
+
+        resposta = self.client.get(reverse('folha:justificativas'))
+
+        self.assertContains(resposta, 'Férias coletivas')
+        self.assertContains(resposta, f'{hoje:%d/%m/%Y} a {hoje + timedelta(days=4):%d/%m/%Y}')
+        self.assertContains(resposta, '1 em vigor hoje')
+
+    def test_nunca_se_encerra(self):
+        # Todos os dias já passaram: a justificativa continua na lista, sem ninguém no momento.
         self._periodo(self.ana)
 
         resposta = self.client.get(reverse('folha:justificativas'))
 
         self.assertContains(resposta, 'Férias coletivas')
-        self.assertContains(resposta, '10/08/2026 a 14/08/2026')
+        self.assertContains(resposta, 'Ninguém no momento')
+        self.assertNotContains(resposta, 'Encerradas')
+
+    def test_quem_passou_do_ultimo_dia_sai_da_tabela(self):
+        hoje = timezone.localdate()
+        passado = self._periodo(self.ana)
+        vigente = self._periodo(self.bruno, de=hoje - timedelta(days=2), ate=hoje)
+
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
+        self.assertContains(pagina, 'Pessoas e dias (1)')
+        self.assertContains(pagina, f'name="periodo" value="{vigente.id}"')
+        self.assertNotContains(pagina, f'name="periodo" value="{passado.id}"')
+        self.assertNotContains(pagina, f'inicio_{passado.id}')
+        # Os dias continuam valendo no espelho.
+        self.assertTrue(PeriodoJustificado.objects.filter(id=passado.id).exists())
+        self.assertEqual(
+            situacao_do_dia(calcular_periodo(self.ana, date(2026, 8, 10), date(2026, 8, 10))['dias'][0], hoje)[0],
+            'Férias coletivas',
+        )
+
+    def test_busca_por_nome_ao_lado_do_titulo_e_sem_caixa_nome_e_tipo(self):
+        hoje = timezone.localdate()
+        self._periodo(self.ana, de=hoje, ate=hoje)
+
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
+        self.assertContains(pagina, 'data-busca-tabela')
+        self.assertNotContains(pagina, 'Nome e tipo')
+        self.assertNotContains(pagina, 'name="tipo"')
 
     def test_colocar_em_massa(self):
         resposta = self._colocar(self.ana, self.bruno)
@@ -179,8 +232,20 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         for periodo in periodos:
             self.assertEqual((periodo.data_inicio, periodo.data_fim), (date(2026, 8, 10), date(2026, 8, 14)))
             self.assertEqual(periodo.lancado_por, self.user_rh)
+        # Agosto já passou: os dois saem da tabela sozinhos (e não aparecem mais na tela).
         tabela = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
-        self.assertContains(tabela, f'name="inicio_{periodos[0].id}" value="2026-08-10"')
+        self.assertContains(tabela, 'Pessoas e dias (0)')
+        for periodo in periodos:
+            self.assertNotContains(tabela, f'name="periodo" value="{periodo.id}"')
+            self.assertTrue(PeriodoJustificado.objects.filter(id=periodo.id).exists())
+
+    def test_colocar_com_dias_por_vir_aparece_na_tabela(self):
+        inicio = timezone.localdate() + timedelta(days=1)
+        self._colocar(self.ana, de=inicio.isoformat(), ate=(inicio + timedelta(days=2)).isoformat())
+
+        periodo = PeriodoJustificado.objects.get(justificativa=self.justificativa)
+        tabela = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+        self.assertContains(tabela, f'name="inicio_{periodo.id}" value="{inicio:%Y-%m-%d}"')
 
     def test_colocar_marca_para_recalcular_so_quem_mudou(self):
         fechamento = self._abrir_calculado()
@@ -203,7 +268,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         )
 
     def test_colocar_passa_por_cima_de_outra_justificativa(self):
-        inss = _justificativa('afastamento', 'Afastamento INSS', (self.ana, date(2026, 8, 12), date(2026, 8, 20)))
+        inss = _justificativa('Afastamento INSS', (self.ana, date(2026, 8, 12), date(2026, 8, 20)))
         fechamento = self._abrir_calculado()
 
         resposta = self._colocar(self.ana, self.bruno)
@@ -213,7 +278,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self.assertEqual(self._datas(self.justificativa, self.bruno), [(date(2026, 8, 10), date(2026, 8, 14))])
         self.assertEqual(self._datas(inss, self.ana), [(date(2026, 8, 15), date(2026, 8, 20))])
         dia = calcular_periodo(self.ana, date(2026, 8, 12), date(2026, 8, 12))['dias'][0]
-        self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24))[0], 'Férias')
+        self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24))[0], 'Férias coletivas')
         self.assertTrue(fechamento.linhas.get(funcionario=self.ana).ponto_pendente)
         mensagens = [str(m) for m in get_messages(resposta.wsgi_request)]
         self.assertIn('1 período(s) de outra justificativa deram lugar a esta', mensagens[0])
@@ -226,7 +291,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self.assertNotContains(pagina, 'agora vai de')
 
     def test_colocar_por_cima_de_todos_os_dias_tira_da_outra(self):
-        inss = _justificativa('afastamento', 'Afastamento INSS', (self.ana, date(2026, 8, 11), date(2026, 8, 13)))
+        inss = _justificativa('Afastamento INSS', (self.ana, date(2026, 8, 11), date(2026, 8, 13)))
 
         self._colocar(self.ana)
 
@@ -237,7 +302,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
     def test_colocar_no_meio_divide_a_outra_em_duas_partes(self):
         # A outra começa em julho, com a folha de julho já fechada: os dias de julho não mudam, então pode.
         Fechamento.objects.create(competencia=date(2026, 7, 1), status='fechado')
-        inss = _justificativa('afastamento', 'Afastamento INSS', (self.ana, date(2026, 7, 20), date(2026, 8, 31)))
+        inss = _justificativa('Afastamento INSS', (self.ana, date(2026, 7, 20), date(2026, 8, 31)))
 
         self._colocar(self.ana)
 
@@ -255,7 +320,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
 
     def test_mudar_datas_na_tabela_tambem_passa_por_cima(self):
         periodo = self._periodo(self.ana)
-        inss = _justificativa('afastamento', 'Afastamento INSS', (self.ana, date(2026, 8, 17), date(2026, 8, 31)))
+        inss = _justificativa('Afastamento INSS', (self.ana, date(2026, 8, 17), date(2026, 8, 31)))
 
         self._periodos(**{'acao': 'salvar', f'inicio_{periodo.id}': '2026-08-10', f'fim_{periodo.id}': '2026-08-20'})
 
@@ -273,7 +338,7 @@ class JustificativaViewsTests(BaseFolhaTestCase):
     def test_lista_de_quem_colocar_mostra_a_outra_justificativa(self):
         inicio = timezone.localdate() + timedelta(days=20)
         fim = inicio + timedelta(days=14)
-        _justificativa('ferias', 'Férias de fim de ano', (self.ana, inicio, fim))
+        _justificativa('Férias de fim de ano', (self.ana, inicio, fim))
 
         pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
 
@@ -335,31 +400,23 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self._periodos(acao='retirar', periodo=[periodo.id])
 
         self.assertTrue(PeriodoJustificado.objects.filter(id=periodo.id).exists())
+
+    def test_linha_em_mes_fechado_fica_travada_na_tabela(self):
+        hoje = timezone.localdate()
+        self._periodo(self.ana, de=hoje, ate=hoje)
+        Fechamento.objects.create(competencia=hoje.replace(day=1), status='fechado')
+
         pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
         self.assertContains(pagina, 'folha fechada')
 
-    def test_trocar_para_suspensao_com_mes_fechado_e_recusado(self):
-        self._periodo(self.ana)
-        Fechamento.objects.create(competencia=AGOSTO, status='fechado')
-
+    def test_nome_e_tipo_nao_se_editam_mais(self):
         self.client.post(
-            reverse('folha:justificativa', args=[self.justificativa.id]), {'nome': 'Férias coletivas', 'tipo': 'suspensao'},
+            reverse('folha:justificativa', args=[self.justificativa.id]), {'nome': 'Suspensões'},
         )
 
         self.justificativa.refresh_from_db()
-        self.assertEqual(self.justificativa.tipo, 'ferias')
-
-    def test_trocar_o_tipo_recalcula(self):
-        fechamento = self._abrir_calculado()
-        self._periodo(self.ana)
-
-        self.client.post(
-            reverse('folha:justificativa', args=[self.justificativa.id]), {'nome': 'Suspensões', 'tipo': 'suspensao'},
-        )
-
-        self.justificativa.refresh_from_db()
-        self.assertEqual(self.justificativa.tipo, 'suspensao')
-        self.assertTrue(fechamento.linhas.get(funcionario=self.ana).ponto_pendente)
+        self.assertEqual(self.justificativa.nome, 'Férias coletivas')
 
     def test_excluir(self):
         self._periodo(self.ana)
@@ -370,8 +427,37 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         self.assertFalse(Justificativa.objects.exists())
         self.assertFalse(PeriodoJustificado.objects.exists())
 
+    def test_excluir_guarda_os_dias_de_mes_fechado(self):
+        fechada = self._periodo(self.ana)  # agosto
+        aberta = self._periodo(self.bruno, de=date(2026, 9, 1), ate=date(2026, 9, 2))
+        Fechamento.objects.create(competencia=AGOSTO, status='fechado')
+
+        resposta = self.client.post(reverse('folha:excluir_justificativa', args=[self.justificativa.id]))
+
+        self.assertRedirects(resposta, reverse('folha:justificativas'))
+        self.justificativa.refresh_from_db()
+        self.assertIsNotNone(self.justificativa.excluida_em)
+        self.assertEqual(list(PeriodoJustificado.objects.all()), [fechada])
+        self.assertFalse(PeriodoJustificado.objects.filter(id=aberta.id).exists())
+        # Some da aba, mas o espelho de agosto continua igual.
+        lista = self.client.get(reverse('folha:justificativas'))
+        self.assertNotContains(lista, reverse('folha:justificativa', args=[self.justificativa.id]))
+        self.assertEqual(self.client.get(reverse('folha:justificativa', args=[self.justificativa.id])).status_code, 404)
+        dia = calcular_periodo(self.ana, date(2026, 8, 10), date(2026, 8, 10))['dias'][0]
+        self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24))[0], 'Férias coletivas')
+
+    def test_excluir_com_linha_entre_mes_fechado_e_aberto_e_recusado(self):
+        self._periodo(self.ana, de=date(2026, 8, 28), ate=date(2026, 9, 3))
+        Fechamento.objects.create(competencia=AGOSTO, status='fechado')
+
+        self.client.post(reverse('folha:excluir_justificativa', args=[self.justificativa.id]))
+
+        self.justificativa.refresh_from_db()
+        self.assertIsNone(self.justificativa.excluida_em)
+        self.assertEqual(PeriodoJustificado.objects.count(), 1)
+
     def test_espelho_lista_e_rotula_os_dias(self):
-        self.justificativa.tipo, self.justificativa.nome = 'outra', 'Greve dos ônibus'
+        self.justificativa.nome = 'Greve dos ônibus'
         self.justificativa.save()
         self._periodo(self.ana, de=date(2026, 8, 10), ate=date(2026, 8, 10))
 
@@ -393,7 +479,7 @@ class DpColocaASiMesmoTests(BaseFolhaTestCase):
         user = User.objects.create_user(username='dora', password='senha123')
         Usuario.objects.create(user=user, funcionario=self.dora, papel='dp')
         self.client.force_login(user)
-        self.justificativa = Justificativa.objects.create(nome='Férias coletivas', tipo='ferias')
+        self.justificativa = Justificativa.objects.create(nome='Férias coletivas')
 
     def test_aparece_e_entra(self):
         url = reverse('folha:justificativa', args=[self.justificativa.id])

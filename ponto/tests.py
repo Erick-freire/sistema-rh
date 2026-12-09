@@ -2604,37 +2604,41 @@ class AjustesDiariosViewTests(TestCase):
 
         self.assertEqual({linha['funcionario']: linha['tem_pedido'] for linha in linhas}, {self.bia: True, self.davi: False})
 
-    def test_abonar_com_justificativa_tira_o_dia_da_lista(self):
+    def test_lancar_atestado_tira_o_dia_da_lista(self):
         url = reverse('ponto:ajustes_diarios') + f'?data={self.SEGUNDA.isoformat()}'
+        self.assertNotContains(self.client.get(url), 'name="tipo_justificativa"')
 
         resposta = self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
-            'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(),
-            'tipo_justificativa': 'Declaração de comparecimento', 'motivo': 'Consulta', 'proxima': url,
+            'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(), 'proxima': url,
         })
 
         self.assertRedirects(resposta, url, fetch_redirect_response=False)
-        self.assertEqual(Atestado.objects.get(funcionario=self.davi).motivo, 'Declaração de comparecimento — Consulta')
+        self.assertEqual(Atestado.objects.get(funcionario=self.davi).motivo, '')
         self.assertEqual([linha['funcionario'] for linha in self.client.get(url).context['linhas']], [self.bia])
 
-    def test_tipo_de_justificativa_fora_da_lista_e_recusado(self):
+    def test_tipo_e_motivo_enviados_sao_ignorados(self):
+        # O lançamento é só atestado: curso, férias... vão para as Justificativas do fechamento.
         self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
             'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(),
-            'tipo_justificativa': 'Qualquer coisa', 'motivo': 'Consulta',
+            'tipo_justificativa': 'Curso', 'motivo': 'NR-35',
         })
 
-        self.assertFalse(Atestado.objects.filter(funcionario=self.davi).exists())
+        self.assertEqual(Atestado.objects.get(funcionario=self.davi).motivo, '')
 
-    def test_espelho_abona_com_justificativa(self):
+    def test_espelho_lanca_so_atestado(self):
         url = reverse('ponto:listar_calculo') + f'?funcionario={self.davi.id}&data_inicio=2026-08-03&data_fim=2026-08-07'
 
         espelho = self.client.get(url)
         self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
-            'data_inicio': '2026-08-04', 'data_fim': '2026-08-05', 'tipo_justificativa': 'Curso', 'motivo': '', 'proxima': url,
+            'data_inicio': '2026-08-04', 'data_fim': '2026-08-05', 'proxima': url,
         })
 
-        self.assertContains(espelho, 'Justificativas no período')
-        self.assertContains(espelho, '<option value="Curso">Curso</option>', html=True)
-        self.assertContains(self.client.get(url), '04/08/2026 a 05/08/2026 — Curso')
+        self.assertContains(espelho, 'Lançar atestado')
+        self.assertNotContains(espelho, 'name="tipo_justificativa"')
+        formulario = espelho.content.decode().split('id="form-lancar-atestado"')[1].split('</form>')[0]
+        self.assertNotIn('name="motivo"', formulario)
+        self.assertIn('name="data_inicio"', formulario)
+        self.assertContains(self.client.get(url), '04/08/2026 a 05/08/2026 — Atestado')
 
     def test_sub_abas_nas_duas_telas(self):
         for nome in ('ponto:ajustes_diarios', 'ponto:ajustes_pendentes'):

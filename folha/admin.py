@@ -84,7 +84,6 @@ class PeriodoJustificadoInline(admin.TabularInline):
 class JustificativaAdmin(admin.ModelAdmin):
     """A tela do dia a dia é a aba Justificativas do fechamento: lá ela bloqueia mês com a folha fechada."""
 
-    list_display = ('nome', 'tipo', 'atualizado_em')
-    list_filter = ('tipo',)
+    list_display = ('nome', 'atualizado_em')
     search_fields = ('nome', 'periodos__funcionario__nome')
     inlines = [PeriodoJustificadoInline]

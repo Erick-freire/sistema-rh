@@ -55,8 +55,12 @@
                 <span class="linha-dado__valor">{{ responsavel.nome }}</span>
             </div>
             <div class="linha-dado">
-                <span class="linha-dado__rotulo">CPF (login)</span>
+                <span class="linha-dado__rotulo">CPF</span>
                 <span class="linha-dado__valor">{{ responsavel.cpf_formatado }}</span>
+            </div>
+            <div class="linha-dado">
+                <span class="linha-dado__rotulo">Login</span>
+                <span class="linha-dado__valor">{{ responsavel.user.username }}</span>
             </div>
             <div class="linha-dado">
                 <span class="linha-dado__rotulo">RG</span>
@@ -82,6 +86,17 @@
             </div>
             {% endif %}
 
+            {% if not responsavel.acesso_gerado %}
+            <div class="alert alert--aviso" style="margin-top: 14px;">
+                {% icon 'alert-triangle' %}
+                <span>O acesso da empresa ainda não foi gerado: ninguém consegue entrar com este login.</span>
+            </div>
+
+            <form method="post" action="{% url 'terceiros:resetar_senha_responsavel' empresa.id %}" style="margin-top: 12px;">
+                {% csrf_token %}
+                <button type="submit" class="btn-primario btn-sm">{% icon 'key' %} Gerar acesso</button>
+            </form>
+            {% else %}
             {% if responsavel.senha_provisoria %}
             <p style="color: var(--color-text-muted); font-size: 0.85rem; margin-top: 12px;">
                 Ainda está com a senha provisória — não acessou o sistema pela primeira vez.
@@ -94,6 +109,7 @@
                         data-confirmar="Gerar uma nova senha provisória para {{ responsavel.nome }}?"
                         data-confirmar-titulo="Gerar nova senha">{% icon 'key' %} Gerar nova senha</button>
             </form>
+            {% endif %}
             {% else %}
             <p style="color: var(--color-text-muted); font-size: 0.88rem;">Esta empresa não tem responsável cadastrado.</p>
             {% endif %}

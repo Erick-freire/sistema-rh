@@ -80,7 +80,7 @@ class AcessoEncerradoTests(TestCase):
     def test_responsavel_de_empresa_inativa_nao_entra(self):
         self._status_empresa('inativo')
 
-        self.assertIsNone(authenticate(username=self.responsavel.cpf, password='senha-forte-123'))
+        self.assertIsNone(authenticate(username=self.empresa.cnpj, password='senha-forte-123'))
 
     def test_responsavel_cai_da_sessao_quando_o_rh_inativa(self):
         self.client.force_login(self.responsavel.user)
@@ -96,12 +96,12 @@ class AcessoEncerradoTests(TestCase):
         self._status_empresa('inativo')
         self._status_empresa('ativo')
 
-        self.assertEqual(authenticate(username=self.responsavel.cpf, password='senha-forte-123'), self.responsavel.user)
+        self.assertEqual(authenticate(username=self.empresa.cnpj, password='senha-forte-123'), self.responsavel.user)
 
     def test_empresa_em_cadastro_entra(self):
         self._status_empresa('pendente_cadastro')
 
-        self.assertEqual(authenticate(username=self.responsavel.cpf, password='senha-forte-123'), self.responsavel.user)
+        self.assertEqual(authenticate(username=self.empresa.cnpj, password='senha-forte-123'), self.responsavel.user)
 
     # ----- outros -----
 

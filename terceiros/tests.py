@@ -39,7 +39,8 @@ def _criar_empresa(status='pendente_cadastro', **kwargs):
 
 
 def _criar_responsavel(empresa, completo=True, cpf='52998224725'):
-    user = User.objects.create_user(username=cpf, password='senha-forte-123')
+    # O login da empresa é o CNPJ (não o CPF do responsável).
+    user = User.objects.create_user(username=empresa.cnpj, password='senha-forte-123')
     extras = {}
     if completo:
         extras = dict(
@@ -105,13 +106,60 @@ class CadastroEmpresaFormTests(TestCase):
         self.assertFalse(form.is_valid())
         self.assertIn('cnpj', form.errors)
 
-    def test_cpf_ja_usado_como_login_e_recusado(self):
+    def test_cpf_de_quem_ja_tem_login_nao_impede_o_cadastro(self):
+        """O login é o CNPJ: o CPF do responsável pode ser o de um colaborador CLT."""
         User.objects.create_user(username='52998224725', password='x')
 
         form = CadastroEmpresaForm(_dados_empresa())
 
+        self.assertTrue(form.is_valid(), form.errors)
+
+    def test_cnpj_ja_usado_como_login_e_recusado(self):
+        User.objects.create_user(username='11222333000181', password='x')
+
+        form = CadastroEmpresaForm(_dados_empresa())
+
         self.assertFalse(form.is_valid())
-        self.assertIn('responsavel_cpf', form.errors)
+        self.assertIn('Este CNPJ já é usado como login', str(form.errors['cnpj']))
+
+    def test_todos_os_campos_sao_obrigatorios(self):
+        for campo in _dados_empresa():
+            with self.subTest(campo=campo):
+                form = CadastroEmpresaForm(_dados_empresa(**{campo: ''}))
+
+                self.assertFalse(form.is_valid())
+                self.assertIn(campo, form.errors)
+
+    def test_numero_sem_numero_grava_s_n(self):
+        form = CadastroEmpresaForm(_dados_empresa(numero='', sem_numero='on'))
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['numero'], 'S/N')
+
+    def test_s_n_digitado_no_campo_vale_como_sem_numero(self):
+        form = CadastroEmpresaForm(_dados_empresa(numero='s/n'))
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['numero'], 'S/N')
+
+    def test_caixa_s_n_passa_por_cima_do_numero_digitado(self):
+        form = CadastroEmpresaForm(_dados_empresa(numero='100', sem_numero='on'))
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data['numero'], 'S/N')
+
+    def test_tela_traz_a_opcao_s_n_e_os_campos_obrigatorios(self):
+        self.client.force_login(_criar_usuario_rh())
+
+        resposta = self.client.get(reverse('terceiros:cadastrar_empresa'))
+
+        self.assertContains(resposta, 'name="sem_numero"')
+        self.assertContains(resposta, 'data-sem-numero="id_numero"')
+        self.assertNotContains(resposta, '(opcional)')
+        conteudo = resposta.content.decode()
+        for campo in ('nome_fantasia', 'numero', 'responsavel_cpf'):
+            with self.subTest(campo=campo):
+                self.assertRegex(conteudo, rf'<input[^>]*name="{campo}"[^>]*required')
 
 
 class FluxoStatusTests(TestCase):
@@ -125,11 +173,15 @@ class FluxoStatusTests(TestCase):
 
         resposta = self.client.post(reverse('terceiros:cadastrar_empresa'), _dados_empresa())
 
-        self.assertEqual(resposta.status_code, 200)
         empresa = EmpresaTerceira.objects.get(cnpj='11222333000181')
+        self.assertRedirects(resposta, reverse('terceiros:empresa_cadastrada', args=[empresa.id]))
         self.assertEqual(empresa.status, 'pendente_cadastro')
         self.assertTrue(empresa.responsavel.senha_provisoria)
-        self.assertEqual(empresa.responsavel.user.username, '52998224725')
+        # O login é o CNPJ, e a conta nasce sem senha até o RH gerar o acesso.
+        self.assertEqual(empresa.responsavel.user.username, '11222333000181')
+        self.assertEqual(empresa.responsavel.cpf, '52998224725')
+        self.assertFalse(empresa.responsavel.user.has_usable_password())
+        self.assertFalse(empresa.responsavel.acesso_gerado)
 
     def test_responsavel_completa_os_dados_e_libera_a_geracao_do_contrato(self):
         empresa = _criar_empresa()
@@ -792,13 +844,27 @@ class ContaParalelaTests(TestCase):
         empresa = _criar_empresa()
         _criar_responsavel(empresa)
 
+        for login in ('11222333000181', '11.222.333/0001-81'):
+            with self.subTest(login=login):
+                self.client.logout()
+                resposta = self.client.post(
+                    reverse('login'),
+                    {'username': login, 'password': 'senha-forte-123'},
+                    follow=True,
+                )
+
+                self.assertEqual(resposta.redirect_chain[-1][0], reverse('terceiros:painel'))
+
+    def test_cpf_do_responsavel_nao_e_mais_login(self):
+        empresa = _criar_empresa()
+        _criar_responsavel(empresa)
+
         resposta = self.client.post(
-            reverse('login'),
-            {'username': '52998224725', 'password': 'senha-forte-123'},
-            follow=True,
+            reverse('login'), {'username': '52998224725', 'password': 'senha-forte-123'},
         )
 
-        self.assertEqual(resposta.redirect_chain[-1][0], reverse('terceiros:painel'))
+        self.assertEqual(resposta.status_code, 200)
+        self.assertNotIn('_auth_user_id', self.client.session)
 
 
 class DocumentoColaboradorTests(TestCase):
@@ -1401,3 +1467,201 @@ class SidebarDoPortalTests(TestCase):
         self.assertNotContains(resposta, 'Sotrigo RH')
         self.assertNotContains(resposta, reverse('ponto:meu_ponto'))
         self.assertNotContains(resposta, reverse('solicitar_ferias'))
+
+
+class GerarAcessoTests(TestCase):
+    """Cadastro -> tela com "Gerar acesso" -> login (CNPJ) e senha provisória."""
+
+    def setUp(self):
+        self.rh = _criar_usuario_rh()
+        self.client.force_login(self.rh)
+        self.client.post(reverse('terceiros:cadastrar_empresa'), _dados_empresa())
+        self.empresa = EmpresaTerceira.objects.get(cnpj='11222333000181')
+
+    def test_tela_seguinte_ao_cadastro_oferece_gerar_acesso(self):
+        resposta = self.client.get(reverse('terceiros:empresa_cadastrada', args=[self.empresa.id]))
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, 'Gerar acesso')
+        self.assertContains(resposta, '11222333000181')
+        self.assertContains(resposta, reverse('terceiros:resetar_senha_responsavel', args=[self.empresa.id]))
+        self.assertNotIn('senha_gerada', resposta.context)
+
+    def test_gerar_acesso_mostra_login_e_senha_e_a_senha_funciona(self):
+        resposta = self.client.post(reverse('terceiros:resetar_senha_responsavel', args=[self.empresa.id]))
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, 'Acesso gerado')
+        # Sem pontuação: o RH copia e cola direto no login.
+        self.assertEqual(resposta.context['username'], '11222333000181')
+        self.assertContains(resposta, '<div id="usuario-acesso"')
+        self.assertNotContains(resposta, '11.222.333/0001-81</div>')
+        self.assertFalse(resposta.context['reset_senha'])
+        self.assertIn('no-store', resposta['Cache-Control'])
+
+        responsavel = ResponsavelTerceiro.objects.get(empresa=self.empresa)
+        self.assertTrue(responsavel.acesso_gerado)
+        self.assertTrue(responsavel.senha_provisoria)
+        self.assertTrue(responsavel.user.check_password(resposta.context['senha_gerada']))
+
+    def test_com_acesso_gerado_a_tela_do_cadastro_manda_para_a_empresa(self):
+        self.client.post(reverse('terceiros:resetar_senha_responsavel', args=[self.empresa.id]))
+
+        resposta = self.client.get(reverse('terceiros:empresa_cadastrada', args=[self.empresa.id]))
+
+        self.assertRedirects(resposta, reverse('terceiros:detalhe_empresa', args=[self.empresa.id]))
+
+    def test_segunda_geracao_e_redefinicao_de_senha(self):
+        self.client.post(reverse('terceiros:resetar_senha_responsavel', args=[self.empresa.id]))
+
+        resposta = self.client.post(reverse('terceiros:resetar_senha_responsavel', args=[self.empresa.id]))
+
+        self.assertContains(resposta, 'Senha redefinida')
+        self.assertTrue(resposta.context['reset_senha'])
+
+    def test_detalhe_da_empresa_sem_acesso_oferece_gerar(self):
+        resposta = self.client.get(reverse('terceiros:detalhe_empresa', args=[self.empresa.id]))
+
+        self.assertContains(resposta, 'O acesso da empresa ainda não foi gerado')
+        self.assertContains(resposta, 'Gerar acesso')
+        self.assertNotContains(resposta, 'Gerar nova senha')
+
+    def test_sem_senha_ninguem_entra(self):
+        self.client.logout()
+
+        resposta = self.client.post(reverse('login'), {'username': '11222333000181', 'password': ''})
+
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertEqual(resposta.status_code, 200)
+
+
+class ListaDeEmpresasTests(TestCase):
+    """Sem aba "Em andamento": o cadastro pendente aparece entre as ativas, marcado."""
+
+    def setUp(self):
+        self.client.force_login(_criar_usuario_rh())
+        self.ativa = _criar_empresa(status='ativo', razao_social='Ativa LTDA', cnpj='11222333000181')
+        _criar_responsavel(self.ativa)
+        self.pendente = _criar_empresa(
+            status='aguardando_contrato', razao_social='Pendente LTDA', cnpj='99888777000166',
+        )
+        _criar_responsavel(self.pendente, cpf='39053344705')
+        self.inativa = _criar_empresa(status='inativo', razao_social='Inativa LTDA', cnpj='45723174000110')
+
+    def test_ativas_e_o_padrao_e_traz_as_pendentes(self):
+        resposta = self.client.get(reverse('terceiros:listar_empresas'))
+
+        self.assertEqual(resposta.context['status_filtro'], 'ativo')
+        nomes = [empresa.razao_social for empresa in resposta.context['pagina']]
+        self.assertEqual(nomes, ['Ativa LTDA', 'Pendente LTDA'])
+        self.assertEqual(resposta.context['contagem_ativos'], 2)
+        self.assertContains(resposta, 'Cadastro pendente')
+        self.assertNotContains(resposta, 'Em andamento')
+
+    def test_filtro_antigo_de_em_andamento_cai_nas_ativas(self):
+        resposta = self.client.get(reverse('terceiros:listar_empresas') + '?status=em_andamento')
+
+        self.assertEqual(resposta.context['status_filtro'], 'ativo')
+        self.assertEqual(len(resposta.context['pagina']), 2)
+
+    def test_inativas_continuam_separadas(self):
+        resposta = self.client.get(reverse('terceiros:listar_empresas') + '?status=inativo')
+
+        nomes = [empresa.razao_social for empresa in resposta.context['pagina']]
+        self.assertEqual(nomes, ['Inativa LTDA'])
+
+    def test_empresa_sem_acesso_gerado_aparece_assim_na_lista(self):
+        self.ativa.status = 'pendente_cadastro'
+        self.ativa.save()
+        user = self.ativa.responsavel.user
+        user.set_unusable_password()
+        user.save()
+
+        resposta = self.client.get(reverse('terceiros:listar_empresas'))
+
+        self.assertContains(resposta, 'Acesso ainda não gerado')
+
+
+class EnderecoSemNumeroTests(TestCase):
+    def test_endereco_completo_com_s_n(self):
+        empresa = _criar_empresa(numero='S/N')
+
+        self.assertTrue(empresa.endereco_completo.startswith('Rua A, S/N, Centro'))
+
+    def test_minha_empresa_reabre_com_a_caixa_marcada(self):
+        empresa = _criar_empresa(numero='S/N')
+        responsavel = _criar_responsavel(empresa)
+        self.client.force_login(responsavel.user)
+
+        resposta = self.client.get(reverse('terceiros:minha_empresa'))
+
+        self.assertRegex(resposta.content.decode(), r'name="sem_numero"[^>]*checked')
+
+
+class LoginAcompanhaOCnpjTests(TestCase):
+    def setUp(self):
+        self.empresa = _criar_empresa(status='pendente_cadastro')
+        self.responsavel = _criar_responsavel(self.empresa)
+        self.client.force_login(self.responsavel.user)
+
+    def test_cnpj_corrigido_na_minha_empresa_vira_o_novo_login(self):
+        self.client.post(reverse('terceiros:minha_empresa'), _dados_minha_empresa(
+            cnpj='99.888.777/0001-66',
+        ))
+
+        self.responsavel.user.refresh_from_db()
+        self.assertEqual(self.responsavel.user.username, '99888777000166')
+
+    def test_cnpj_igual_com_pontuacao_nao_mexe_no_login(self):
+        resposta = self.client.post(reverse('terceiros:minha_empresa'), _dados_minha_empresa(
+            cnpj='11.222.333/0001-81',
+        ), follow=True)
+
+        self.responsavel.user.refresh_from_db()
+        self.assertEqual(self.responsavel.user.username, '11222333000181')
+        self.assertNotContains(resposta, 'O CNPJ é o seu login')
+
+    def test_cnpj_que_ja_e_login_de_outra_conta_e_recusado(self):
+        User.objects.create_user(username='99888777000166', password='x')
+
+        resposta = self.client.post(reverse('terceiros:minha_empresa'), _dados_minha_empresa(
+            cnpj='99.888.777/0001-66',
+        ))
+
+        self.assertEqual(resposta.status_code, 200)
+        self.empresa.refresh_from_db()
+        self.assertEqual(self.empresa.cnpj, '11222333000181')
+
+
+class MigracaoLoginPeloCnpjTests(TestCase):
+    """Contas criadas antes da mudança (login = CPF do responsável) passam para o CNPJ."""
+
+    def setUp(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        self.migracao = import_module('terceiros.migrations.0004_login_pelo_cnpj')
+        self.apps = apps
+        self.empresa = _criar_empresa(status='ativo')
+        self.responsavel = _criar_responsavel(self.empresa)
+        self.responsavel.user.username = self.responsavel.cpf
+        self.responsavel.user.save()
+
+    def test_troca_o_login_do_cpf_para_o_cnpj_e_volta(self):
+        self.migracao.login_pelo_cnpj(self.apps, None)
+        self.responsavel.user.refresh_from_db()
+        self.assertEqual(self.responsavel.user.username, '11222333000181')
+        self.assertTrue(self.responsavel.user.check_password('senha-forte-123'))
+
+        self.migracao.login_pelo_cpf(self.apps, None)
+        self.responsavel.user.refresh_from_db()
+        self.assertEqual(self.responsavel.user.username, '52998224725')
+
+    def test_nao_toma_o_login_de_outra_conta(self):
+        User.objects.create_user(username='11222333000181', password='x')
+
+        self.migracao.login_pelo_cnpj(self.apps, None)
+
+        self.responsavel.user.refresh_from_db()
+        self.assertEqual(self.responsavel.user.username, '52998224725')

@@ -106,16 +106,11 @@ class RegraSafraForm(forms.ModelForm):
 
 
 class JustificativaForm(forms.ModelForm):
-    """Nome e tipo da justificativa; as pessoas (e os dias de cada uma) são colocadas na tela dela."""
+    """Só o nome: é ele que aparece no espelho. As pessoas (e os dias de cada uma) são colocadas na tela dela."""
 
     class Meta:
         model = Justificativa
-        fields = ['nome', 'tipo', 'observacao']
+        fields = ['nome']
         widgets = {
-            'nome': forms.TextInput(attrs={'placeholder': 'Ex.: Férias coletivas dez/2026'}),
-            'observacao': forms.TextInput(attrs={'placeholder': 'Opcional'}),
+            'nome': forms.TextInput(attrs={'placeholder': 'Ex.: Férias coletivas dez/2026, Curso NR-35, Suspensão'}),
         }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields['tipo'].choices = [('', 'Escolha o tipo')] + Justificativa.TIPO_CHOICES

@@ -12,6 +12,7 @@ urlpatterns = [
     path('clausulas/<int:clausula_id>/editar/', views.editar_clausula_view, name='editar_clausula'),
     path('clausulas/<int:clausula_id>/alternar/', views.alternar_clausula_view, name='alternar_clausula'),
     path('<int:empresa_id>/', views.detalhe_empresa_view, name='detalhe_empresa'),
+    path('<int:empresa_id>/cadastrada/', views.empresa_cadastrada_view, name='empresa_cadastrada'),
     path('<int:empresa_id>/contrato/', views.gerar_contrato_view, name='gerar_contrato'),
     path('<int:empresa_id>/resetar-senha/', views.resetar_senha_responsavel_view, name='resetar_senha_responsavel'),
     path('<int:empresa_id>/validar/', views.validar_empresa_view, name='validar_empresa'),

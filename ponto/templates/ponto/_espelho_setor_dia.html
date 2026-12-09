@@ -84,17 +84,15 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
                     {% endfor %}
                     <td>
                         {% if linha.pode_abonar %}
-                        <details class="abono-dia">
-                            <summary class="btn-outline btn-sm">Abonar</summary>
-                            <form method="post" action="{% url 'lancar_atestado' f.id %}">
-                                {% csrf_token %}
-                                <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
-                                <input type="hidden" name="data_inicio" value="{{ dia.data|date:'Y-m-d' }}">
-                                <input type="hidden" name="data_fim" value="{{ dia.data|date:'Y-m-d' }}">
-                                <input type="text" name="motivo" maxlength="200" placeholder="Motivo (opcional)">
-                                <button type="submit" class="btn-primario btn-sm">Lançar atestado em {{ dia.data|date:'d/m' }}</button>
-                            </form>
-                        </details>
+                        <form method="post" action="{% url 'lancar_atestado' f.id %}" class="abono-dia">
+                            {% csrf_token %}
+                            <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+                            <input type="hidden" name="data_inicio" value="{{ dia.data|date:'Y-m-d' }}">
+                            <input type="hidden" name="data_fim" value="{{ dia.data|date:'Y-m-d' }}">
+                            <button type="submit" class="btn-outline btn-sm"
+                                    data-confirmar="Lançar atestado em {{ dia.data|date:'d/m/Y' }} para {{ f.nome }}? O dia inteiro deixa de contar como falta."
+                                    data-confirmar-titulo="Lançar atestado">Lançar atestado</button>
+                        </form>
                         {% endif %}
                         {% if linha.pode_trocar %}
                         <details class="abono-dia">

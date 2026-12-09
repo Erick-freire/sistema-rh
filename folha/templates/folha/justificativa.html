@@ -4,12 +4,19 @@
 {% block titulo %}{{ justificativa.nome }} · justificativa{% endblock %}
 
 {% block conteudo %}
-<h1 class="titulo-com-voltar">
-    <a href="{% url 'folha:justificativas' %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
-    {{ justificativa.nome }}
-</h1>
+<div class="justificativa-cabecalho">
+    <h1 class="titulo-com-voltar">
+        <a href="{% url 'folha:justificativas' %}" aria-label="Voltar">{% icon 'arrow-left' %}</a>
+        {{ justificativa.nome }}
+    </h1>
+    <form method="post" action="{% url 'folha:excluir_justificativa' justificativa.id %}">
+        {% csrf_token %}
+        <button type="submit" class="btn-outline btn-sm" data-confirmar-titulo="Excluir justificativa"
+                data-confirmar="{{ justificativa.nome }} sai da lista, com as linhas. Nesses dias o espelho volta a mostrar falta onde não houver batida; os dias em mês com a folha fechada continuam como estão.">{% icon 'trash' %} Excluir justificativa</button>
+    </form>
+</div>
 <p class="item-card__subtitulo" style="margin-bottom: 20px;">
-    {{ justificativa.get_tipo_display }} · {{ pessoas }} pessoa(s){% if em_vigor %} · {{ em_vigor }} em vigor hoje{% endif %}{% if justificativa.observacao %} · {{ justificativa.observacao }}{% endif %}
+    {{ pessoas }} pessoa(s){% if em_vigor %} · {{ em_vigor }} em vigor hoje{% endif %}{% if not justificativa.abona %} · desconta como falta (suspensão){% endif %}
 </p>
 {% include 'folha/_subnav.html' %}
 
@@ -21,7 +28,8 @@
     Suspensão não é paga: nos dias de cada linha o espelho mostra "{{ justificativa.rotulo }}", e o dia sem batida
     continua descontado como falta, com o DSR e a assiduidade.
     {% endif %}
-    Os fechamentos abertos recalculam o ponto de quem mudou ao abrir a grade; mês com a folha fechada não muda.
+    Quem passa do último dia sai da tabela sozinho (os dias continuam valendo no espelho). Os fechamentos abertos
+    recalculam o ponto de quem mudou ao abrir a grade; mês com a folha fechada não muda.
 </p>
 
 {% for quadro in quadros %}
@@ -35,16 +43,13 @@
 {% endfor %}
 
 <div class="card" id="tabela">
-    <div class="card__header"><span class="card__title">Pessoas e dias ({{ linhas|length }})</span></div>
+    <div class="card__header justificativa-tabela__cabecalho">
+        <span class="card__title">Pessoas e dias ({{ linhas|length }})</span>
+        {% if linhas %}<input type="search" class="justificativa-busca" placeholder="Buscar por nome" aria-label="Buscar por nome na tabela" data-busca-tabela>{% endif %}
+    </div>
     {% if linhas %}
     <form method="post" action="{% url 'folha:periodos_da_justificativa' justificativa.id %}" data-tabela-justificativa>
         {% csrf_token %}
-        {% if linhas|length > 8 %}
-        <div class="folha-filtros">
-            <input type="search" placeholder="Buscar por nome, matrícula ou setor" aria-label="Buscar na tabela" data-busca>
-            <label class="folha-filtros__opcao"><input type="checkbox" data-so-hoje> Só quem está em vigor hoje</label>
-        </div>
-        {% endif %}
         <div class="table-responsive">
             <table class="tabela-compacta justificativa-tabela">
                 <thead>
@@ -59,7 +64,7 @@
                 </thead>
                 <tbody>
                     {% for linha in linhas %}{% with periodo=linha.periodo funcionario=linha.periodo.funcionario %}
-                    <tr data-texto="{{ funcionario.nome }} {{ funcionario.matricula }} {{ funcionario.setor.nome }}"{% if periodo.data_inicio <= hoje and periodo.data_fim >= hoje %} data-hoje{% endif %}>
+                    <tr data-texto="{{ funcionario.nome }}">
                         <td class="justificativa-tabela__marca">
                             <input type="checkbox" name="periodo" value="{{ periodo.id }}" aria-label="Marcar {{ funcionario.nome }}"{% if not linha.editavel %} disabled{% endif %}>
                         </td>
@@ -86,6 +91,7 @@
                 </tbody>
             </table>
         </div>
+        <p class="folha-vazio" data-busca-vazia hidden>Ninguém com esse nome na tabela.</p>
 
         <div class="justificativa-acoes">
             <button type="submit" name="acao" value="salvar" class="btn-primario">Salvar datas</button>
@@ -106,7 +112,7 @@
         </p>
     </form>
     {% else %}
-    <p class="folha-vazio">Ninguém ainda. Escolha abaixo quem entra e os dias.</p>
+    <p class="folha-vazio">Ninguém no momento. Escolha abaixo quem entra e os dias.</p>
     {% endif %}
 </div>
 
@@ -164,40 +170,6 @@
     {% endif %}
 </div>
 
-<div class="card">
-    <div class="card__header"><span class="card__title">Nome e tipo</span></div>
-    <form method="post">
-        {% csrf_token %}
-        {% if form.non_field_errors %}<div class="alert alert--erro">{{ form.non_field_errors|join:' ' }}</div>{% endif %}
-        <div class="form-grid form-grid--3">
-            <div>
-                <label for="{{ form.nome.id_for_label }}">Nome</label>
-                {{ form.nome }}
-                {{ form.nome.errors }}
-            </div>
-            <div>
-                <label for="{{ form.tipo.id_for_label }}">Tipo</label>
-                {{ form.tipo }}
-                {{ form.tipo.errors }}
-            </div>
-            <div>
-                <label for="{{ form.observacao.id_for_label }}">{{ form.observacao.label }}</label>
-                {{ form.observacao }}
-                {{ form.observacao.errors }}
-            </div>
-        </div>
-        <p class="folha-ajuda" style="margin-top: 8px;">Trocar para suspensão, ou de suspensão para outro tipo, muda o desconto de todas as linhas.</p>
-        <div class="folha-acoes" style="margin: 16px 0 0;">
-            <button type="submit" class="btn-primario">Salvar</button>
-        </div>
-    </form>
-    <form method="post" action="{% url 'folha:excluir_justificativa' justificativa.id %}" style="margin-top: 12px;">
-        {% csrf_token %}
-        <button type="submit" class="btn-outline btn-sm" data-confirmar-titulo="Excluir justificativa"
-                data-confirmar="As {{ linhas|length }} linha(s) saem junto. Nesses dias o espelho volta a mostrar falta onde não houver batida.">{% icon 'trash' %} Excluir justificativa</button>
-    </form>
-</div>
-
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var normalizar = function (texto) {
@@ -208,8 +180,8 @@ document.addEventListener('DOMContentLoaded', function () {
     var tabela = document.querySelector('[data-tabela-justificativa]');
     if (tabela) {
         var linhas = Array.prototype.slice.call(tabela.querySelectorAll('tbody tr'));
-        var busca = tabela.querySelector('[data-busca]');
-        var soHoje = tabela.querySelector('[data-so-hoje]');
+        var busca = document.querySelector('[data-busca-tabela]');
+        var buscaVazia = tabela.querySelector('[data-busca-vazia]');
         var marcarTodas = tabela.querySelector('[data-marcar-todas]');
         var contador = tabela.querySelector('[data-contador]');
         var botoes = tabela.querySelectorAll('[data-precisa-marcar]');
@@ -225,13 +197,12 @@ document.addEventListener('DOMContentLoaded', function () {
         var filtrar = function () {
             var termo = busca ? normalizar(busca.value.trim()) : '';
             linhas.forEach(function (linha) {
-                var escondida = (soHoje && soHoje.checked && !linha.hasAttribute('data-hoje'))
-                    || (termo && linha.dataset.busca.indexOf(termo) === -1);
+                var escondida = termo && linha.dataset.busca.indexOf(termo) === -1;
                 linha.hidden = escondida && !caixa(linha).checked;
             });
+            buscaVazia.hidden = linhas.some(function (linha) { return !linha.hidden; });
         };
         if (busca) busca.addEventListener('input', filtrar);
-        if (soHoje) soHoje.addEventListener('change', filtrar);
         marcarTodas.addEventListener('change', function () {
             linhas.forEach(function (linha) {
                 var entrada = caixa(linha);

@@ -157,9 +157,9 @@ document.addEventListener('DOMContentLoaded', function () {
     <ul style="font-size: 0.88rem; padding-left: 18px; margin-bottom: 14px;">
         {% for periodo in justificativas_do_periodo %}
         <li>
-            {{ periodo.descricao_periodo }} — {{ periodo.justificativa.get_tipo_display }}:
-            {% if usuario_atual.eh_dp_ou_rh %}<a href="{% url 'folha:justificativa' periodo.justificativa_id %}">{{ periodo.justificativa.nome }}</a>{% else %}{{ periodo.justificativa.nome }}{% endif %}
-            <span style="color: var(--color-text-muted);">· {% if periodo.justificativa.abona %}lançada em massa no fechamento{% else %}não abona: o dia sem batida desconta como falta{% endif %}</span>
+            {{ periodo.descricao_periodo }} —
+            {% if usuario_atual.eh_dp_ou_rh and not periodo.justificativa.excluida_em %}<a href="{% url 'folha:justificativa' periodo.justificativa_id %}">{{ periodo.justificativa.nome }}</a>{% else %}{{ periodo.justificativa.nome }}{% endif %}
+            <span style="color: var(--color-text-muted);">· {% if periodo.justificativa.abona %}lançada no fechamento de folha{% else %}não abona: o dia sem batida desconta como falta{% endif %}</span>
         </li>
         {% endfor %}
     </ul>
