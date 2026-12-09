@@ -510,6 +510,9 @@ class PeriodoJustificado(models.Model):
     funcionario = models.ForeignKey(Funcionario, on_delete=models.CASCADE, related_name='periodos_justificados')
     data_inicio = models.DateField('De')
     data_fim = models.DateField('Até')
+    # Colocado pelo modo "Dias" (dias soltos no calendário): na tabela a pessoa
+    # aparece uma vez só, sem De/Até, e os dias ficam numa janela (09/12/2026).
+    por_dias = models.BooleanField(default=False)
 
     lancado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',

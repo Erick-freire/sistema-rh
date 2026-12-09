@@ -20,7 +20,7 @@ Quem entra e sai segue quem altera o ponto (`Usuario.funcionarios_que_altera`):
 DP/RH coloca a si mesmo e a outro DP/RH.
 """
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -171,21 +171,43 @@ def justificativa_view(request, justificativa_id):
     hoje = timezone.localdate()
     alteraveis = set(_alteraveis(request).values_list('id', flat=True))
     meses_fechados = set(Fechamento.objects.filter(status='fechado').values_list('competencia', flat=True))
-    linhas = []
+    # Uma linha por período; quem foi colocado por dias soltos (`por_dias`) fica numa
+    # linha só, sem De/Até: os dias aparecem na janela do olho.
+    linhas, por_dias = [], {}
     for periodo in (
         justificativa.periodos.filter(data_fim__gte=hoje)
         .select_related('funcionario__setor', 'lancado_por__usuario__funcionario')
     ):
         travado = any(mes in meses_fechados for mes in _meses(periodo.data_inicio, periodo.data_fim))
-        linhas.append({
-            'periodo': periodo,
-            'travado': travado,
-            'pode_alterar': periodo.funcionario_id in alteraveis,
-            'editavel': periodo.funcionario_id in alteraveis and not travado,
-            'lancado_por': _quem(periodo.lancado_por) if periodo.lancado_por_id else '',
-        })
+        linha = por_dias.get(periodo.funcionario_id) if periodo.por_dias else None
+        if linha is None:
+            linha = {
+                'funcionario': periodo.funcionario,
+                'periodo': periodo,
+                'periodos': [],
+                'por_dias': periodo.por_dias,
+                'travado': False,
+                'pode_alterar': periodo.funcionario_id in alteraveis,
+                'lancado_por': _quem(periodo.lancado_por) if periodo.lancado_por_id else '',
+            }
+            linhas.append(linha)
+            if periodo.por_dias:
+                por_dias[periodo.funcionario_id] = linha
+        linha['periodos'].append(periodo)
+        linha['travado'] = linha['travado'] or travado
+    for linha in linhas:
+        periodos = linha['periodos']
+        linha['editavel'] = linha['pode_alterar'] and not linha['travado']
+        linha['ids'] = ','.join(str(periodo.id) for periodo in periodos)
+        linha['primeiro_dia'] = periodos[0].data_inicio
+        linha['ultimo_dia'] = periodos[-1].data_fim
+        linha['em_vigor'] = any(periodo.data_inicio <= hoje <= periodo.data_fim for periodo in periodos)
+        linha['dias'] = [
+            periodo.data_inicio + timedelta(days=n) for periodo in periodos for n in range(periodo.dias)
+        ] if linha['por_dias'] else []
+        linha['total_dias'] = sum(periodo.dias for periodo in periodos)
 
-    na_justificativa = {linha['periodo'].funcionario_id for linha in linhas}
+    na_justificativa = {linha['funcionario'].id for linha in linhas}
     # A outra justificativa em vigor ou por vir de cada um: colocar aqui nesses dias tira a pessoa de lá.
     em_outra = {}
     for outro in (
@@ -202,7 +224,7 @@ def justificativa_view(request, justificativa_id):
         'quadros': request.session.pop(_chave_quadros(justificativa), []),
         'linhas': linhas,
         'pessoas': len(na_justificativa),
-        'em_vigor': sum(1 for linha in linhas if linha['periodo'].data_inicio <= hoje <= linha['periodo'].data_fim),
+        'em_vigor': len({linha['funcionario'].id for linha in linhas if linha['em_vigor']}),
         'editaveis': sum(1 for linha in linhas if linha['editavel']),
         'candidatos': candidatos,
         'setores': sorted({item['funcionario'].setor.nome for item in candidatos if item['funcionario'].setor}),
@@ -210,25 +232,55 @@ def justificativa_view(request, justificativa_id):
     })
 
 
+def _trechos(dias):
+    """Dias soltos em trechos (início, fim): os dias seguidos viram um trecho só."""
+    trechos = []
+    for dia in sorted(set(dias)):
+        if trechos and dia == trechos[-1][1] + timedelta(days=1):
+            trechos[-1] = (trechos[-1][0], dia)
+        else:
+            trechos.append((dia, dia))
+    return trechos
+
+
+def _descrever_trechos(trechos):
+    partes = [
+        f'{inicio:%d/%m/%Y}' if inicio == fim else f'{inicio:%d/%m/%Y} a {fim:%d/%m/%Y}' for inicio, fim in trechos
+    ]
+    return ', '.join(partes)
+
+
 @login_required
 @papel_required('rh', 'dp')
 @require_POST
 def colocar_na_justificativa_view(request, justificativa_id):
     """
-    Coloca os marcados na justificativa, todos com o mesmo período. Quem já tem
-    outra justificativa nesses dias sai dela nesses dias; se já está nesta, os
+    Coloca os marcados na justificativa, todos com os mesmos dias: um período
+    (primeiro e último dia) ou dias soltos marcados no calendário (pedido do
+    usuário em 09/12/2026: o curso do aprendiz não tem dia fixo). Dias soltos
+    viram uma linha por trecho de dias seguidos. Quem já tem outra
+    justificativa nesses dias sai dela nesses dias; se já está nesta, os
     períodos que se cruzam viram um só.
     """
     justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
     voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
-    inicio, fim = _ler_data(request.POST.get('data_inicio')), _ler_data(request.POST.get('data_fim'))
-    if not (inicio and fim):
-        messages.error(request, 'Informe o primeiro e o último dia da justificativa.')
-        return voltar
-    if fim < inicio:
-        messages.error(request, 'A data final não pode ser antes da inicial.')
-        return voltar
-    fechados = competencias_fechadas((inicio, fim))
+    por_dias = request.POST.get('modo') == 'dias'
+    if por_dias:
+        lidos = [_ler_data(valor) for valor in request.POST.getlist('dias')]
+        if not lidos or None in lidos:
+            messages.error(request, 'Marque no calendário ao menos um dia.')
+            return voltar
+        trechos = _trechos(lidos)
+    else:
+        inicio, fim = _ler_data(request.POST.get('data_inicio')), _ler_data(request.POST.get('data_fim'))
+        if not (inicio and fim):
+            messages.error(request, 'Informe o primeiro e o último dia da justificativa.')
+            return voltar
+        if fim < inicio:
+            messages.error(request, 'A data final não pode ser antes da inicial.')
+            return voltar
+        trechos = [(inicio, fim)]
+    fechados = competencias_fechadas(*trechos)
     if fechados:
         messages.error(request, mensagem_folha_fechada(fechados))
         return voltar
@@ -244,19 +296,26 @@ def colocar_na_justificativa_view(request, justificativa_id):
     sobrepostas = []
     with transaction.atomic():
         for funcionario in funcionarios:
-            de, ate, _, avisos = PeriodoJustificado.sobrepor(funcionario, justificativa, inicio, fim, request.user)
-            PeriodoJustificado.objects.create(
-                justificativa=justificativa, funcionario=funcionario, data_inicio=de, data_fim=ate,
-                lancado_por=request.user,
-            )
-            sobrepostas += avisos
+            for inicio, fim in trechos:
+                de, ate, _, avisos = PeriodoJustificado.sobrepor(funcionario, justificativa, inicio, fim, request.user)
+                PeriodoJustificado.objects.create(
+                    justificativa=justificativa, funcionario=funcionario, data_inicio=de, data_fim=ate,
+                    por_dias=por_dias, lancado_por=request.user,
+                )
+                sobrepostas += avisos
         _tocar(justificativa, request)
 
-    # Só os dias de `inicio` a `fim` mudaram (inclusive nas outras justificativas).
-    fechamentos = _marcar_recalculo([(funcionario.id, inicio, fim) for funcionario in funcionarios])
+    # Só os dias dos trechos mudaram (inclusive nas outras justificativas).
+    fechamentos = _marcar_recalculo(
+        [(funcionario.id, inicio, fim) for funcionario in funcionarios for inicio, fim in trechos]
+    )
+    if len(trechos) == 1 and trechos[0][0] != trechos[0][1]:
+        quando = f'de {trechos[0][0]:%d/%m/%Y} a {trechos[0][1]:%d/%m/%Y}'
+    else:
+        quando = f'em {_descrever_trechos(trechos)}'
     messages.success(
         request,
-        f'{len(funcionarios)} pessoa(s) colocada(s) em {justificativa.nome}, de {inicio:%d/%m/%Y} a {fim:%d/%m/%Y}.'
+        f'{len(funcionarios)} pessoa(s) colocada(s) em {justificativa.nome}, {quando}.'
         + _texto_sobrepostas(sobrepostas) + ' ' + _aviso_recalculo(fechamentos),
     )
     _guardar_sobrepostas(request, justificativa, sobrepostas)
@@ -290,6 +349,7 @@ def _mudar_datas(periodo, inicio, fim, usuario, mudancas):
         periodo.funcionario, periodo.justificativa, inicio, fim, usuario, manter=periodo,
     )
     periodo.data_inicio, periodo.data_fim = de, ate
+    periodo.por_dias = False  # datas dadas na tabela: vira período (primeiro e último dia)
     periodo.lancado_por = usuario
     periodo.save()
     mudancas.recalcular += [(periodo.funcionario_id, *antes), (periodo.funcionario_id, inicio, fim)]
@@ -314,7 +374,8 @@ def periodos_da_justificativa_view(request, justificativa_id):
     justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
     voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
     acao = request.POST.get('acao')
-    marcados = set(request.POST.getlist('periodo'))
+    # A linha de quem foi colocado por dias soltos marca todos os períodos dela ("12,13,14").
+    marcados = {valor for marcado in request.POST.getlist('periodo') for valor in marcado.split(',') if valor}
     novo_inicio = _ler_data(request.POST.get('aplicar_inicio'))
     novo_fim = _ler_data(request.POST.get('aplicar_fim'))
     if acao in ('retirar', 'aplicar') and not marcados:
@@ -328,6 +389,7 @@ def periodos_da_justificativa_view(request, justificativa_id):
         justificativa.periodos.filter(funcionario__in=_alteraveis(request)).select_related('funcionario', 'justificativa')
     )
     mudancas, erros, alterados = _Mudancas(), [], 0
+    por_dias_avisados = set()
     with transaction.atomic():
         for periodo in periodos:
             if periodo.id in mudancas.removidos:
@@ -344,6 +406,14 @@ def periodos_da_justificativa_view(request, justificativa_id):
                 mudou, erro = True, None
             elif acao == 'aplicar':
                 if str(periodo.id) not in marcados:
+                    continue
+                if periodo.por_dias:
+                    # Dias soltos não têm De/Até: aplicar viraria um período corrido sem querer.
+                    if periodo.funcionario_id not in por_dias_avisados:
+                        por_dias_avisados.add(periodo.funcionario_id)
+                        erros.append(
+                            f'{periodo.funcionario.nome}: foi colocado(a) por dias; para mudar, retire e coloque de novo.'
+                        )
                     continue
                 mudou, erro = _mudar_datas(
                     periodo, novo_inicio or periodo.data_inicio, novo_fim or periodo.data_fim, request.user, mudancas,

@@ -2321,6 +2321,54 @@ form .login-campo input#password { padding-right: 46px; }
     font: inherit;
     font-size: 0.85rem;
 }
+.justificativa-modo { display: flex; gap: 18px; margin-bottom: 12px; font-size: 0.9rem; font-weight: 600; }
+.justificativa-modo label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.justificativa-dias { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.justificativa-dias[hidden],
+[data-modo-periodo][hidden] { display: none; }
+.calendario-dias { width: 280px; border: 1px solid var(--color-border); border-radius: var(--radius); padding: 10px; background: var(--color-surface); }
+.calendario-dias__topo { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.calendario-dias__topo .btn-icone { padding: 4px; border-radius: var(--radius); }
+.calendario-dias__topo .btn-icone:hover { background: var(--color-bg); }
+.calendario-dias__mes { font-weight: 700; font-size: 0.9rem; }
+.calendario-dias__semana,
+.calendario-dias__grade { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.calendario-dias__semana { font-size: 0.72rem; font-weight: 700; color: var(--color-text-muted); margin-bottom: 4px; }
+.calendario-dias__dia {
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    padding: 0;
+    box-shadow: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: none;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--color-text);
+    cursor: pointer;
+}
+.calendario-dias__dia:hover { background: var(--color-bg); border-color: var(--color-border); }
+.calendario-dias__dia.is-hoje { border-color: var(--color-border-strong); font-weight: 700; }
+.calendario-dias__dia.is-marcado { background: var(--color-primary); border-color: var(--color-primary); color: #fff; font-weight: 700; }
+.justificativa-dias__escolhidos { flex: 1 1 220px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.justificativa-dias__contador { font-size: 0.85rem; font-weight: 600; }
+.justificativa-dias__contador.is-erro { color: var(--color-error); }
+.justificativa-dias__lista { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 0; }
+.justificativa-dias__lista li {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--color-success-bg);
+    color: var(--color-primary-dark);
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.justificativa-dias__lista li:hover { background: var(--color-error-bg); color: var(--color-error); text-decoration: line-through; }
+.justificativa-dias__lista--janela { margin: 4px 0 8px; }
+.justificativa-dias__lista--janela li,
+.justificativa-dias__lista--janela li:hover { cursor: default; background: var(--color-success-bg); color: var(--color-primary-dark); text-decoration: none; }
+.justificativa-tabela .justificativa-tabela__por-dias { font-size: 0.85rem; color: var(--color-text-muted); }
 .justificativa-tabela td { vertical-align: middle; }
 .justificativa-tabela .justificativa-tabela__marca { width: 32px; text-align: center; }
 .justificativa-tabela__nome { display: block; font-weight: 600; white-space: normal; }

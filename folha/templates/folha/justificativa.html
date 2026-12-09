@@ -63,10 +63,10 @@
                     </tr>
                 </thead>
                 <tbody>
-                    {% for linha in linhas %}{% with periodo=linha.periodo funcionario=linha.periodo.funcionario %}
+                    {% for linha in linhas %}{% with periodo=linha.periodo funcionario=linha.funcionario %}
                     <tr data-texto="{{ funcionario.nome }}">
                         <td class="justificativa-tabela__marca">
-                            <input type="checkbox" name="periodo" value="{{ periodo.id }}" aria-label="Marcar {{ funcionario.nome }}"{% if not linha.editavel %} disabled{% endif %}>
+                            <input type="checkbox" name="periodo" value="{{ linha.ids }}" aria-label="Marcar {{ funcionario.nome }}"{% if not linha.editavel %} disabled{% endif %}>
                         </td>
                         <td>
                             <span class="justificativa-tabela__nome">{{ funcionario.nome }}</span>
@@ -79,12 +79,23 @@
                             <span class="badge-status badge-status--inativo" title="Você não pode alterar esta pessoa.">sem permissão</span>
                             {% endif %}
                         </td>
+                        {% if linha.por_dias %}
+                        <td colspan="2" class="justificativa-tabela__por-dias">Dias marcados</td>
+                        {% else %}
                         <td><input type="date" name="inicio_{{ periodo.id }}" value="{{ periodo.data_inicio|date:'Y-m-d' }}" aria-label="De ({{ funcionario.nome }})"{% if not linha.editavel %} disabled{% endif %}></td>
                         <td><input type="date" name="fim_{{ periodo.id }}" value="{{ periodo.data_fim|date:'Y-m-d' }}" aria-label="Até ({{ funcionario.nome }})"{% if not linha.editavel %} disabled{% endif %}></td>
-                        <td class="justificativa-tabela__dias">{{ periodo.dias }}</td>
+                        {% endif %}
+                        <td class="justificativa-tabela__dias">{{ linha.total_dias }}</td>
                         <td class="justificativa-tabela__acao">
+                            {% if linha.por_dias %}
+                            <button type="button" class="btn-icone" title="Ver os dias marcados" aria-label="Dias marcados de {{ funcionario.nome }}"
+                                    data-ver-dias="{% for dia in linha.dias %}{{ dia|date:'d/m/Y' }}{% if not forloop.last %},{% endif %}{% endfor %}"
+                                    data-nome="{{ funcionario.nome }}"
+                                    data-espelho="{% url 'ponto:listar_calculo' %}?funcionario={{ funcionario.id }}&data_inicio={{ linha.primeiro_dia|date:'Y-m-d' }}&data_fim={{ linha.ultimo_dia|date:'Y-m-d' }}">{% icon 'eye' %}</button>
+                            {% else %}
                             <a href="{% url 'ponto:listar_calculo' %}?funcionario={{ funcionario.id }}&data_inicio={{ periodo.data_inicio|date:'Y-m-d' }}&data_fim={{ periodo.data_fim|date:'Y-m-d' }}"
                                class="btn-icone" title="Ver o espelho de ponto destes dias" aria-label="Espelho de ponto de {{ funcionario.nome }}">{% icon 'eye' %}</a>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endwith %}{% endfor %}
@@ -106,7 +117,8 @@
             </div>
         </div>
         <p class="folha-ajuda">
-            Mude as datas direto na tabela e clique em Salvar datas. Para várias linhas de uma vez, marque-as, preencha De
+            Mude as datas direto na tabela e clique em Salvar datas. Quem foi colocado por <strong>Dias</strong> aparece
+            uma vez só: os dias estão no olho; para mudar, retire e coloque de novo. Para várias linhas de uma vez, marque-as, preencha De
             e/ou Até (o que ficar em branco não muda; ex.: só o Até, para prorrogar todos) e clique em Aplicar nas marcadas.
             Se os dias novos cruzarem outra justificativa da pessoa, vale esta: a outra perde esses dias.
         </p>
@@ -121,7 +133,11 @@
     {% if candidatos %}
     <form method="post" action="{% url 'folha:colocar_na_justificativa' justificativa.id %}" data-escolha-justificativa>
         {% csrf_token %}
-        <div class="form-grid">
+        <div class="justificativa-modo" role="radiogroup" aria-label="Como escolher os dias">
+            <label><input type="radio" name="modo" value="periodo" checked data-modo> Período</label>
+            <label><input type="radio" name="modo" value="dias" data-modo> Dias</label>
+        </div>
+        <div class="form-grid" data-modo-periodo>
             <div>
                 <label for="colocar-inicio">Primeiro dia</label>
                 <input type="date" id="colocar-inicio" name="data_inicio" required>
@@ -131,9 +147,27 @@
                 <input type="date" id="colocar-fim" name="data_fim" required>
             </div>
         </div>
+        <div class="justificativa-dias" data-modo-dias hidden>
+            <div class="calendario-dias" data-calendario>
+                <div class="calendario-dias__topo">
+                    <button type="button" class="btn-icone" data-mes-anterior aria-label="Mês anterior">{% icon 'chevron-left' %}</button>
+                    <span class="calendario-dias__mes" data-mes-titulo></span>
+                    <button type="button" class="btn-icone" data-mes-seguinte aria-label="Mês seguinte">{% icon 'chevron-right' %}</button>
+                </div>
+                <div class="calendario-dias__semana" aria-hidden="true"><span>D</span><span>S</span><span>T</span><span>Q</span><span>Q</span><span>S</span><span>S</span></div>
+                <div class="calendario-dias__grade" data-grade></div>
+            </div>
+            <div class="justificativa-dias__escolhidos">
+                <span class="justificativa-dias__contador" data-dias-contador>Nenhum dia marcado</span>
+                <ul class="justificativa-dias__lista" data-dias-lista></ul>
+                <button type="button" class="btn-outline btn-sm" data-limpar-dias hidden>Limpar dias</button>
+            </div>
+            <div data-dias-campos></div>
+        </div>
         <p class="folha-ajuda">
-            Os mesmos dias para todos os marcados; depois dá para ajustar pessoa a pessoa na tabela. Quem já tem outra
-            justificativa nesses dias sai dela nesses dias e passa a ter esta.
+            Os mesmos dias para todos os marcados; depois dá para ajustar pessoa a pessoa na tabela. Em <strong>Dias</strong>,
+            clique no calendário em cada dia (ex.: curso do aprendiz em dias soltos): cada dia vira uma linha na tabela, e
+            dias seguidos viram uma linha só. Quem já tem outra justificativa nesses dias sai dela nesses dias e passa a ter esta.
         </p>
 
         <div class="folha-filtros" style="margin-top: 14px;">
@@ -170,6 +204,19 @@
     {% endif %}
 </div>
 
+{# Fora da caixa: a animação da caixa prenderia o fundo escuro dentro dela. #}
+<div class="modal-backdrop" data-janela-dias hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="janela-dias-titulo">
+        <h2 class="modal__title" id="janela-dias-titulo" data-janela-titulo>Dias marcados</h2>
+        <p class="modal__mensagem" data-janela-resumo></p>
+        <ul class="justificativa-dias__lista justificativa-dias__lista--janela" data-janela-lista></ul>
+        <div class="modal__footer">
+            <a href="#" class="btn-outline" data-janela-espelho>Ver no espelho de ponto</a>
+            <button type="button" class="btn-primario" data-janela-fechar>Fechar</button>
+        </div>
+    </div>
+</div>
+
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var normalizar = function (texto) {
@@ -203,6 +250,32 @@ document.addEventListener('DOMContentLoaded', function () {
             buscaVazia.hidden = linhas.some(function (linha) { return !linha.hidden; });
         };
         if (busca) busca.addEventListener('input', filtrar);
+
+        // Olho de quem foi colocado por dias soltos: janela com os dias marcados.
+        var janela = document.querySelector('[data-janela-dias]');
+        var fecharJanela = function () { janela.hidden = true; };
+        tabela.querySelectorAll('[data-ver-dias]').forEach(function (botao) {
+            botao.addEventListener('click', function () {
+                var dias = botao.dataset.verDias ? botao.dataset.verDias.split(',') : [];
+                janela.querySelector('[data-janela-titulo]').textContent = botao.dataset.nome;
+                janela.querySelector('[data-janela-resumo]').textContent = dias.length + ' dia(s) marcado(s) em {{ justificativa.nome|escapejs }}:';
+                var lista = janela.querySelector('[data-janela-lista]');
+                lista.innerHTML = '';
+                dias.forEach(function (dia) {
+                    var item = document.createElement('li');
+                    item.textContent = dia;
+                    lista.appendChild(item);
+                });
+                janela.querySelector('[data-janela-espelho]').href = botao.dataset.espelho;
+                janela.hidden = false;
+                janela.querySelector('[data-janela-fechar]').focus();
+            });
+        });
+        janela.querySelector('[data-janela-fechar]').addEventListener('click', fecharJanela);
+        janela.addEventListener('click', function (evento) { if (evento.target === janela) fecharJanela(); });
+        document.addEventListener('keydown', function (evento) {
+            if (!janela.hidden && evento.key === 'Escape') fecharJanela();
+        });
         marcarTodas.addEventListener('change', function () {
             linhas.forEach(function (linha) {
                 var entrada = caixa(linha);
@@ -231,6 +304,100 @@ document.addEventListener('DOMContentLoaded', function () {
         var soFora = escolha.querySelector('[data-so-fora]');
         var botaoColocar = escolha.querySelector('[data-botao-colocar]');
         itens.forEach(function (item) { item.dataset.busca = normalizar(item.dataset.texto); });
+
+        // Período (primeiro e último dia) ou dias soltos marcados no calendário.
+        var blocoPeriodo = escolha.querySelector('[data-modo-periodo]');
+        var blocoDias = escolha.querySelector('[data-modo-dias]');
+        var camposPeriodo = blocoPeriodo.querySelectorAll('input');
+        var diasMarcados = [];
+        var modoDias = function () { return escolha.querySelector('[data-modo]:checked').value === 'dias'; };
+        var trocarModo = function () {
+            var dias = modoDias();
+            blocoPeriodo.hidden = dias;
+            blocoDias.hidden = !dias;
+            camposPeriodo.forEach(function (campo) { campo.required = !dias; campo.disabled = dias; });
+        };
+        escolha.querySelectorAll('[data-modo]').forEach(function (radio) { radio.addEventListener('change', trocarModo); });
+
+        var MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro',
+            'Outubro', 'Novembro', 'Dezembro'];
+        var doisDigitos = function (n) { return (n < 10 ? '0' : '') + n; };
+        var iso = function (ano, mes, dia) { return ano + '-' + doisDigitos(mes + 1) + '-' + doisDigitos(dia); };
+        var hojeIso = '{{ hoje|date:"Y-m-d" }}';
+        var mesVisto = new Date({{ hoje|date:"Y" }}, {{ hoje|date:"n" }} - 1, 1);
+        var grade = escolha.querySelector('[data-grade]');
+        var listaDias = escolha.querySelector('[data-dias-lista]');
+        var contadorDias = escolha.querySelector('[data-dias-contador]');
+        var camposDias = escolha.querySelector('[data-dias-campos]');
+        var limparDias = escolha.querySelector('[data-limpar-dias]');
+
+        var desenharDias = function () {
+            var ano = mesVisto.getFullYear(), mes = mesVisto.getMonth();
+            escolha.querySelector('[data-mes-titulo]').textContent = MESES[mes] + ' de ' + ano;
+            grade.innerHTML = '';
+            for (var vazio = 0; vazio < new Date(ano, mes, 1).getDay(); vazio++) grade.appendChild(document.createElement('span'));
+            var total = new Date(ano, mes + 1, 0).getDate();
+            for (var dia = 1; dia <= total; dia++) {
+                var botao = document.createElement('button');
+                botao.type = 'button';
+                botao.textContent = dia;
+                botao.dataset.dia = iso(ano, mes, dia);
+                botao.className = 'calendario-dias__dia';
+                if (diasMarcados.indexOf(botao.dataset.dia) !== -1) botao.classList.add('is-marcado');
+                if (botao.dataset.dia === hojeIso) botao.classList.add('is-hoje');
+                botao.setAttribute('aria-pressed', botao.classList.contains('is-marcado'));
+                grade.appendChild(botao);
+            }
+            diasMarcados.sort();
+            listaDias.innerHTML = '';
+            camposDias.innerHTML = '';
+            diasMarcados.forEach(function (valor) {
+                var partes = valor.split('-');
+                var item = document.createElement('li');
+                item.textContent = partes[2] + '/' + partes[1];
+                item.title = 'Clique para tirar';
+                item.dataset.dia = valor;
+                listaDias.appendChild(item);
+                var campo = document.createElement('input');
+                campo.type = 'hidden';
+                campo.name = 'dias';
+                campo.value = valor;
+                camposDias.appendChild(campo);
+            });
+            contadorDias.textContent = diasMarcados.length
+                ? diasMarcados.length + ' dia(s) marcado(s):' : 'Nenhum dia marcado';
+            contadorDias.classList.remove('is-erro');
+            limparDias.hidden = diasMarcados.length === 0;
+        };
+        var alternarDia = function (valor) {
+            var posicao = diasMarcados.indexOf(valor);
+            if (posicao === -1) diasMarcados.push(valor); else diasMarcados.splice(posicao, 1);
+            desenharDias();
+        };
+        grade.addEventListener('click', function (evento) {
+            if (evento.target.dataset.dia) alternarDia(evento.target.dataset.dia);
+        });
+        listaDias.addEventListener('click', function (evento) {
+            if (evento.target.dataset.dia) alternarDia(evento.target.dataset.dia);
+        });
+        limparDias.addEventListener('click', function () { diasMarcados = []; desenharDias(); });
+        escolha.querySelector('[data-mes-anterior]').addEventListener('click', function () {
+            mesVisto = new Date(mesVisto.getFullYear(), mesVisto.getMonth() - 1, 1);
+            desenharDias();
+        });
+        escolha.querySelector('[data-mes-seguinte]').addEventListener('click', function () {
+            mesVisto = new Date(mesVisto.getFullYear(), mesVisto.getMonth() + 1, 1);
+            desenharDias();
+        });
+        escolha.addEventListener('submit', function (evento) {
+            if (modoDias() && diasMarcados.length === 0) {
+                evento.preventDefault();
+                contadorDias.textContent = 'Marque no calendário ao menos um dia.';
+                contadorDias.classList.add('is-erro');
+            }
+        });
+        desenharDias();
+        trocarModo();
 
         var caixaItem = function (item) { return item.querySelector('input'); };
         var filtrarPessoas = function () {

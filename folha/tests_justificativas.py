@@ -247,6 +247,95 @@ class JustificativaViewsTests(BaseFolhaTestCase):
         tabela = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
         self.assertContains(tabela, f'name="inicio_{periodo.id}" value="{inicio:%Y-%m-%d}"')
 
+    def _colocar_dias(self, *funcionarios, dias):
+        return self.client.post(
+            reverse('folha:colocar_na_justificativa', args=[self.justificativa.id]),
+            {'funcionario': [f.id for f in funcionarios], 'modo': 'dias', 'dias': dias},
+        )
+
+    def test_colocar_dias_soltos(self):
+        # Curso do aprendiz: dias sem sequência; os seguidos (11 e 12) viram uma linha só.
+        resposta = self._colocar_dias(self.ana, self.bruno, dias=['2026-08-18', '2026-08-11', '2026-08-12', '2026-08-25'])
+
+        for funcionario in (self.ana, self.bruno):
+            self.assertEqual(self._datas(self.justificativa, funcionario), [
+                (date(2026, 8, 11), date(2026, 8, 12)),
+                (date(2026, 8, 18), date(2026, 8, 18)),
+                (date(2026, 8, 25), date(2026, 8, 25)),
+            ])
+        mensagens = [str(m) for m in get_messages(resposta.wsgi_request)]
+        self.assertIn('em 11/08/2026 a 12/08/2026, 18/08/2026, 25/08/2026', mensagens[0])
+        dia = calcular_periodo(self.ana, date(2026, 8, 18), date(2026, 8, 18))['dias'][0]
+        self.assertEqual(situacao_do_dia(dia, date(2026, 11, 24))[0], 'Férias coletivas')
+        self.assertTrue(calcular_periodo(self.ana, date(2026, 8, 19), date(2026, 8, 19))['dias'][0]['dia_falta'])
+
+    def _dias_por_vir(self, *deslocamentos):
+        hoje = timezone.localdate()
+        return [(hoje + timedelta(days=n)).isoformat() for n in deslocamentos]
+
+    def test_quem_foi_por_dias_aparece_uma_vez_e_os_dias_ficam_no_olho(self):
+        self._colocar_dias(self.ana, dias=self._dias_por_vir(1, 2, 8, 13, 14))
+        periodos = list(PeriodoJustificado.objects.filter(funcionario=self.ana).order_by('data_inicio'))
+        self.assertEqual(len(periodos), 3)
+        self.assertTrue(all(periodo.por_dias for periodo in periodos))
+
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
+        self.assertContains(pagina, 'Pessoas e dias (1)')
+        self.assertContains(pagina, 'name="periodo" value="%s"' % ','.join(str(p.id) for p in periodos))
+        self.assertNotContains(pagina, f'name="inicio_{periodos[0].id}"')
+        hoje = timezone.localdate()
+        dias = ','.join(f'{hoje + timedelta(days=n):%d/%m/%Y}' for n in (1, 2, 8, 13, 14))
+        self.assertContains(pagina, f'data-ver-dias="{dias}"')
+
+    def test_periodo_continua_com_de_e_ate(self):
+        self._colocar(self.bruno, de=self._dias_por_vir(1)[0], ate=self._dias_por_vir(3)[0])
+        periodo = PeriodoJustificado.objects.get(funcionario=self.bruno)
+        self.assertFalse(periodo.por_dias)
+
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
+        self.assertContains(pagina, f'name="inicio_{periodo.id}"')
+        self.assertNotContains(pagina, 'data-ver-dias="')
+
+    def test_retirar_a_linha_de_dias_tira_todos_os_dias(self):
+        self._colocar_dias(self.ana, dias=self._dias_por_vir(1, 5, 9))
+        ids = ','.join(str(i) for i in PeriodoJustificado.objects.values_list('id', flat=True))
+
+        self._periodos(acao='retirar', periodo=[ids])
+
+        self.assertFalse(PeriodoJustificado.objects.exists())
+
+    def test_aplicar_datas_nao_mexe_em_quem_foi_por_dias(self):
+        self._colocar_dias(self.ana, dias=self._dias_por_vir(1, 5))
+        antes = self._datas(self.justificativa, self.ana)
+        ids = ','.join(str(i) for i in PeriodoJustificado.objects.values_list('id', flat=True))
+
+        self._periodos(acao='aplicar', periodo=[ids], aplicar_inicio='', aplicar_fim=self._dias_por_vir(20)[0])
+
+        self.assertEqual(self._datas(self.justificativa, self.ana), antes)
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+        self.assertContains(pagina, 'foi colocado(a) por dias')
+
+    def test_colocar_dias_sem_dia_ou_com_dia_invalido_nao_grava(self):
+        self._colocar_dias(self.ana, dias=[])
+        self._colocar_dias(self.ana, dias=['2026-08-11', 'xyz'])
+
+        self.assertFalse(PeriodoJustificado.objects.exists())
+
+    def test_colocar_dias_em_mes_fechado_nao_aceita(self):
+        Fechamento.objects.create(competencia=AGOSTO, status='fechado')
+
+        self._colocar_dias(self.ana, dias=['2026-09-01', '2026-08-31'])
+
+        self.assertFalse(PeriodoJustificado.objects.exists())
+
+    def test_tela_tem_o_modo_dias(self):
+        pagina = self.client.get(reverse('folha:justificativa', args=[self.justificativa.id]))
+
+        self.assertContains(pagina, 'name="modo" value="dias"')
+        self.assertContains(pagina, 'data-calendario')
+
     def test_colocar_marca_para_recalcular_so_quem_mudou(self):
         fechamento = self._abrir_calculado()
         self.assertFalse(fechamento.linhas.filter(ponto_pendente=True).exists())
