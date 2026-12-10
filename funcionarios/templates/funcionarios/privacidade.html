@@ -1,0 +1,6 @@
+{% extends 'funcionarios/base.html' %}
+
+{% block titulo %}Política de Privacidade{% endblock %}
+
+{% block conteudo %}{% include 'funcionarios/_privacidade_corpo.html' %}{% endblock %}
+{% block conteudo_sem_login %}{% include 'funcionarios/_privacidade_corpo.html' %}{% endblock %}

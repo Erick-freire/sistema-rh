@@ -1,0 +1,21 @@
+<div class="card" style="max-width: 760px; margin: 24px auto; line-height: 1.6;">
+    <h1>Exclusão de conta e dados</h1>
+    <p style="color: var(--color-text-muted);">Aplicativo "RH Sotrigo" · Sotrigo Alimentos</p>
+
+    <p>As contas do RH Sotrigo são criadas e administradas pela Sotrigo para seus colaboradores e para responsáveis de empresas terceiras. Por isso, a exclusão é pedida diretamente à empresa.</p>
+
+    <h2>Como solicitar</h2>
+    <ol>
+        <li>Envie o pedido {% if contato %}para <a href="mailto:{{ contato }}">{{ contato }}</a>{% else %}ao setor de Recursos Humanos da Sotrigo{% endif %}, informando seu nome completo e CPF e o assunto "Exclusão de conta e dados".</li>
+        <li>Confirmaremos sua identidade e responderemos em até 15 dias.</li>
+        <li>A conta de acesso é desativada e os dados que não precisam ser guardados são eliminados.</li>
+    </ol>
+
+    <h2>O que é apagado e o que é mantido</h2>
+    <ul>
+        <li><strong>Apagados:</strong> acesso ao aplicativo, foto de perfil, inscrição de notificações no aparelho e dados tratados apenas por consentimento.</li>
+        <li><strong>Mantidos pelo prazo legal:</strong> contrato, folha de pagamento, ponto, atestados, documentos admissionais e registros de segurança do trabalho, exigidos pela legislação trabalhista, previdenciária e tributária. Depois desse prazo, são eliminados.</li>
+    </ul>
+
+    <p>Para desativar apenas as notificações, use as configurações de notificações do seu aparelho. Mais detalhes na <a href="{% url 'privacidade' %}">Política de Privacidade</a>.</p>
+</div>

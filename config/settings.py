@@ -220,6 +220,17 @@ SECULLUM_PASSWORD = config('SECULLUM_PASSWORD', default='')
 # Com RECAPTCHA_SITE_KEY vazia (padrão em dev, sem conta cadastrada ainda), o
 # desafio não aparece e não é exigido no login.
 RECAPTCHA_SITE_KEY = config('RECAPTCHA_SITE_KEY', default='')
+
+# App Android (TWA na Play Store). O `assetlinks.json` só é válido com a
+# impressão digital SHA-256 da chave de assinatura que a Play Console mostra
+# (Integridade do app > Assinatura de apps). Vários valores separados por vírgula
+# (chave de upload + chave do Play App Signing).
+ANDROID_PACKAGE = config('ANDROID_PACKAGE', default='br.com.sotrigo.rh')
+ANDROID_SHA256_FINGERPRINTS = config('ANDROID_SHA256_FINGERPRINTS', default='', cast=Csv())
+
+# Contato público (página de privacidade / exclusão de dados). Troque no .env
+# pelo e-mail do encarregado (DPO) ou do RH.
+CONTATO_PRIVACIDADE = config('CONTATO_PRIVACIDADE', default='')
 RECAPTCHA_SECRET_KEY = config('RECAPTCHA_SECRET_KEY', default='')
 
 

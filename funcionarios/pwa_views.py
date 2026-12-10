@@ -3,7 +3,7 @@ import os
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -23,6 +23,27 @@ def service_worker_view(request):
         resposta = HttpResponse(arquivo.read(), content_type='application/javascript; charset=utf-8')
     resposta['Service-Worker-Allowed'] = '/'
     return resposta
+
+
+def assetlinks_view(request):
+    """Digital Asset Links: liga o domínio ao app Android (TWA) sem barra de endereço."""
+    dados = [{
+        'relation': ['delegate_permission/common.handle_all_urls'],
+        'target': {
+            'namespace': 'android_app',
+            'package_name': settings.ANDROID_PACKAGE,
+            'sha256_cert_fingerprints': list(settings.ANDROID_SHA256_FINGERPRINTS),
+        },
+    }] if settings.ANDROID_SHA256_FINGERPRINTS else []
+    return JsonResponse(dados, safe=False)
+
+
+def privacidade_view(request):
+    return render(request, 'funcionarios/privacidade.html', {'contato': settings.CONTATO_PRIVACIDADE})
+
+
+def exclusao_dados_view(request):
+    return render(request, 'funcionarios/exclusao_dados.html', {'contato': settings.CONTATO_PRIVACIDADE})
 
 
 def offline_view(request):

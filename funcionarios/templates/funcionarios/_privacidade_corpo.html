@@ -1,0 +1,39 @@
+<div class="card" style="max-width: 760px; margin: 24px auto; line-height: 1.6;">
+    <h1>Política de Privacidade</h1>
+    <p style="color: var(--color-text-muted);">Aplicativo "RH Sotrigo" · Sotrigo Alimentos · Última atualização: dezembro de 2026</p>
+
+    <h2>1. Quem somos</h2>
+    <p>O RH Sotrigo é o sistema interno de Recursos Humanos da Sotrigo Alimentos ("Sotrigo"), controladora dos dados tratados aqui. O acesso é restrito a colaboradores e a responsáveis de empresas terceiras cadastradas pela Sotrigo.</p>
+
+    <h2>2. Dados que tratamos</h2>
+    <ul>
+        <li><strong>Cadastrais:</strong> nome, CPF, RG, data de nascimento, endereço, telefone, e-mail, estado civil, dependentes.</li>
+        <li><strong>Contratuais e financeiros:</strong> cargo, setor, salário, benefícios, dados bancários, contratos e holerites.</li>
+        <li><strong>Jornada:</strong> marcações de ponto, horários, faltas, atestados e justificativas.</li>
+        <li><strong>Documentos e fotos</strong> enviados por você (documentos pessoais, atestados, foto de perfil, foto de EPI).</li>
+        <li><strong>Segurança do trabalho:</strong> fichas de EPI, advertências e ocorrências.</li>
+        <li><strong>Dados de acesso:</strong> usuário (CPF), senha (armazenada de forma cifrada), registros de acesso e endereço IP.</li>
+        <li><strong>Notificações:</strong> identificador do aparelho para envio de avisos, se você autorizar.</li>
+    </ul>
+    <p>O aplicativo não coleta localização e não acessa contatos, microfone ou agenda. A câmera só é usada quando você escolhe tirar uma foto para anexar a um registro.</p>
+
+    <h2>3. Para que usamos</h2>
+    <p>Para cumprir obrigações legais e contratuais de trabalho (admissão, folha de pagamento, controle de jornada, eSocial, segurança do trabalho), exercer direitos da empresa e prestar serviços ao colaborador (consulta de documentos, assinaturas, solicitações). Não usamos seus dados para publicidade e não os vendemos.</p>
+
+    <h2>4. Compartilhamento</h2>
+    <p>Os dados são compartilhados apenas quando necessário: com órgãos públicos (eSocial, Receita, Previdência), contabilidade, operadora de benefícios e prestadores que operam o sistema sob contrato com a Sotrigo. Dentro da empresa, cada pessoa vê somente o que seu perfil permite (por exemplo, gestores veem sua equipe).</p>
+
+    <h2>5. Por quanto tempo guardamos</h2>
+    <p>Pelos prazos exigidos pela legislação trabalhista, previdenciária e tributária. Após esse prazo, os dados são eliminados ou anonimizados.</p>
+
+    <h2>6. Segurança</h2>
+    <p>Conexão criptografada (HTTPS), senhas cifradas, sessão com tempo limite, controle de acesso por perfil e registro de ações. Arquivos pessoais só são entregues a quem tem permissão.</p>
+
+    <h2>7. Seus direitos (LGPD, art. 18)</h2>
+    <p>Você pode solicitar confirmação do tratamento, acesso, correção, anonimização, portabilidade, informação sobre compartilhamento e a eliminação dos dados tratados com base em consentimento. Alguns dados devem ser mantidos por obrigação legal, mesmo após o pedido. Veja <a href="{% url 'exclusao_dados' %}">como solicitar a exclusão</a>.</p>
+
+    <h2>8. Contato</h2>
+    <p>{% if contato %}Dúvidas ou pedidos sobre seus dados: <a href="mailto:{{ contato }}">{{ contato }}</a>.{% else %}Dúvidas ou pedidos sobre seus dados: procure o setor de Recursos Humanos da Sotrigo.{% endif %}</p>
+
+    <p style="color: var(--color-text-muted); font-size: 0.85rem;">Esta política pode ser atualizada; a versão vigente fica sempre nesta página.</p>
+</div>

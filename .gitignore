@@ -59,3 +59,9 @@ htmlcov/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+android/*.keystore
+android/*.aab
+android/*.apk
+android/app/build/
+android/.gradle/
