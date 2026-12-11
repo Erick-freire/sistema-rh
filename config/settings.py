@@ -23,7 +23,7 @@ ALLOWED_HOSTS = config(
 
 # Domínios com esquema (https://...) autorizados a enviar POST/CSRF -- em
 # produção, preencher no .env com o domínio real por trás do proxy, ex.:
-# CSRF_TRUSTED_ORIGINS=https://rh.sotrigo.com.br
+# CSRF_TRUSTED_ORIGINS=https://rh.sotrix.com.br
 CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
 
 ATRAS_DE_PROXY = config('ATRAS_DE_PROXY', default=False, cast=bool)
