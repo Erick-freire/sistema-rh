@@ -4,7 +4,7 @@ Redefinir senha não pode dar poder a quem redefine (`Usuario.pode_redefinir_sen
 Quem redefine vê a senha nova e pode entrar como o dono da conta. Regra:
 - colaborador comum: RH, DP e o gestor da equipe;
 - conta com papel (gestor, DP, segurança do trabalho, RH/acesso de RH): só o RH;
-- administrador do sistema (superuser/staff): ninguém pelo app, só pelo /admin/.
+- administrador do sistema (superuser/staff): só o RH (regra "só a TI" retirada em 16/12/2026).
 """
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
@@ -69,9 +69,12 @@ class RedefinirSenhaTests(TestCase):
         self._confere(self.rh, [self.outro_rh, self.rh_por_acesso], [])
         self._confere(self.dp, [], [self.outro_rh, self.rh_por_acesso])
 
-    def test_ninguem_redefine_administrador_do_sistema_pelo_app(self):
-        for quem in (self.rh, self.rh_por_acesso, self.dp, self.gestor):
-            self._confere(quem, [], [self.superuser, self.staff])
+    def test_administrador_do_sistema_so_o_rh_redefine(self):
+        admins = [self.superuser, self.staff]
+        self._confere(self.rh, admins, [])
+        self._confere(self.rh_por_acesso, admins, [])
+        self._confere(self.dp, [], admins)
+        self._confere(self.gestor, [], admins)
 
     # ----- a view recusa mesmo com o formulário forçado -----
 
@@ -89,13 +92,19 @@ class RedefinirSenhaTests(TestCase):
         mensagens = [str(m) for m in get_messages(resposta.wsgi_request)]
         self.assertEqual(mensagens, ['Conta com papel no sistema: a senha só é redefinida pelo RH.'])
 
-    def test_rh_nao_redefine_superuser(self):
+    def test_rh_redefine_superuser_e_baixa_o_pedido(self):
+        SolicitacaoSenha.objects.create(usuario=self.superuser)
         resposta = self._redefinir(self.rh_por_acesso, self.superuser)
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertTrue(self.superuser.user.check_password(resposta.context['senha_gerada']))
+        self.assertFalse(SolicitacaoSenha.pendentes().filter(usuario=self.superuser).exists())
+
+    def test_dp_nao_redefine_superuser(self):
+        resposta = self._redefinir(self.dp, self.superuser)
 
         self.assertRedirects(resposta, reverse('detalhe_funcionario', args=[self.superuser.funcionario_id]))
         self.assertTrue(self.superuser.user.check_password('senha-antiga-123'))
-        mensagens = [str(m) for m in get_messages(resposta.wsgi_request)]
-        self.assertIn('pela TI', mensagens[0])
 
     def test_gestor_continua_redefinindo_colaborador_da_equipe(self):
         resposta = self._redefinir(self.gestor, self.colaborador)
@@ -135,4 +144,12 @@ class RedefinirSenhaTests(TestCase):
         self.assertNotContains(resposta, reverse('resetar_senha_funcionario', args=[self.outro_rh.funcionario_id]))
         self.assertNotContains(resposta, reverse('resetar_senha_funcionario', args=[self.superuser.funcionario_id]))
         self.assertContains(resposta, 'a senha só é redefinida pelo RH')
-        self.assertContains(resposta, 'a senha só é redefinida pela TI')
+        self.assertNotContains(resposta, 'pela TI')
+
+    def test_fila_de_pedidos_do_rh_oferece_inclusive_conta_de_administrador(self):
+        SolicitacaoSenha.objects.create(usuario=self.superuser)
+        self.client.force_login(self.rh_por_acesso.user)
+
+        resposta = self.client.get(reverse('pedidos_senha'))
+
+        self.assertContains(resposta, reverse('resetar_senha_funcionario', args=[self.superuser.funcionario_id]))

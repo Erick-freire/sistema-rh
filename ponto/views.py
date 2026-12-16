@@ -86,8 +86,8 @@ def _so_ti(view_func):
     Configurar relógio é só da TI, que no sistema é a conta de administrador
     (superuser ou "membro da equipe" no /admin/). Quem troca o IP troca o
     destino da senha de admin do relógio: o sistema a manda no login de cada
-    teste e de cada sincronização. A senha de conta de administrador o RH não
-    redefine (`Usuario.pode_redefinir_senha_de`), então não entra como a TI.
+    teste e de cada sincronização. (Desde 16/12/2026 o RH também redefine a
+    senha de conta de administrador, `Usuario.pode_redefinir_senha_de`.)
     RH e DP ficam com receber batidas e enviar cadastros.
     """
     @wraps(view_func)

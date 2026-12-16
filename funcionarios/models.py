@@ -381,9 +381,7 @@ class Usuario(models.Model):
 
     def aviso_senha_restrita(self):
         """Quem redefine a senha desta conta, quando não é qualquer um que a opera; '' se for."""
-        if self.eh_administrador_do_sistema():
-            return 'Conta de administrador do sistema: a senha só é redefinida pela TI, no /admin/.'
-        if self.tem_papel_no_sistema():
+        if self.tem_papel_no_sistema() or self.eh_administrador_do_sistema():
             return 'Conta com papel no sistema: a senha só é redefinida pelo RH.'
         return ''
 
@@ -392,13 +390,12 @@ class Usuario(models.Model):
         Quem redefine vê a senha nova e pode entrar como o dono da conta, então
         só redefine quem não ganharia poder com isso:
         - colaborador comum: quem opera ele (DP/RH, gestor da equipe);
-        - conta com papel (gestor, DP, segurança do trabalho, RH): só o RH;
-        - administrador do sistema (superuser/staff): ninguém pelo app -- só
-          outro administrador, pelo /admin/ ou `manage.py changepassword`.
+        - conta com papel (gestor, DP, segurança do trabalho, RH) ou de
+          administrador do sistema (superuser/staff, a TI): só o RH. A regra
+          "só a TI redefine a senha de administrador" foi retirada a pedido do
+          usuário em 16/12/2026.
         """
-        if alvo.eh_administrador_do_sistema():
-            return False
-        if alvo.tem_papel_no_sistema():
+        if alvo.tem_papel_no_sistema() or alvo.eh_administrador_do_sistema():
             return self.eh_rh()
         return self.opera(alvo.funcionario)
 

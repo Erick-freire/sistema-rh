@@ -165,12 +165,12 @@ class RelogiosSoTiTests(TestCase):
         )
         self.assertNotContains(self.client.get(reverse('dashboard')), 'Relógios de ponto')
 
-    def test_rh_nao_redefine_a_senha_da_ti(self):
-        """O que impede o RH de entrar como a TI para mexer no relógio (item 4 da auditoria)."""
+    def test_rh_redefine_a_senha_da_ti(self):
+        """Antes só a TI redefinia (item 4 da auditoria); retirado a pedido em 16/12/2026."""
         rh = self.rh.usuario
         for user in (self.ti, self.superuser):
             with self.subTest(conta=user.username):
-                self.assertFalse(rh.pode_redefinir_senha_de(user.usuario))
+                self.assertTrue(rh.pode_redefinir_senha_de(user.usuario))
 
 
 class IpDaRedeInternaTests(TestCase):
