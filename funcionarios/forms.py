@@ -3,8 +3,9 @@ import unicodedata
 from django import forms
 from .models import (
     Atestado, Funcionario, Documento, SolicitacaoFerias, AvisoFerias, TipoDocumento, TermoComodato, ItemComodato,
-    ItemCatalogoComodato, FichaEPI, ItemEPI, ItemCatalogoEPI, OcorrenciaEPI, SolicitacaoTrocaEPI,
+    ItemCatalogoComodato, FichaEPI, ItemEPI, ItemCatalogoEPI, OcorrenciaEPI, SolicitacaoTrocaEPI, Setor,
 )
+from django.db.models import Q as models_Q
 from django.forms import BaseInlineFormSet, inlineformset_factory
 
 from .arquivos import ACCEPT_DOCUMENTO, ACCEPT_IMAGEM, EXTENSOES_IMAGEM, validar_upload
@@ -488,6 +489,46 @@ class SolicitacaoTrocaEPIForm(forms.ModelForm):
 
     def clean_foto(self):
         return validar_upload(self.cleaned_data.get('foto'), EXTENSOES_IMAGEM)
+
+
+class SetorForm(forms.ModelForm):
+    """Cadastro/edição de setor pelo "Gerir setores" da tela inicial.
+
+    Nome em MAIÚSCULAS e gestor são obrigatórios. O banco (collation
+    utf8mb4_unicode_ci) trata "Produção" e "PRODUCAO" como iguais, então a
+    checagem de duplicidade usa iexact e vale para os dois casos.
+    """
+    gestor = forms.ModelChoiceField(
+        queryset=Funcionario.objects.none(),
+        required=True,
+        label='Gestor responsável',
+        error_messages={'required': 'Informe o gestor responsável pelo setor.'},
+    )
+
+    class Meta:
+        model = Setor
+        fields = ['nome', 'gestor']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        filtro = models_Q(status='ativo')
+        if self.instance.pk and self.instance.gestor_id:
+            # Quem já é gestor continua aparecendo mesmo se tiver sido inativado.
+            filtro |= models_Q(pk=self.instance.gestor_id)
+        self.fields['gestor'].queryset = Funcionario.objects.filter(filtro).order_by('nome')
+
+    def clean_nome(self):
+        nome = ' '.join((self.cleaned_data.get('nome') or '').split())
+        if not nome:
+            raise forms.ValidationError('Informe o nome do setor.')
+        # Setores antigos podem estar em minúsculas: só cobra maiúsculas de quem muda o nome.
+        mudou = not self.instance.pk or nome != self.instance.nome
+        if mudou and nome != nome.upper():
+            raise forms.ValidationError('O nome do setor deve estar em letras MAIÚSCULAS.')
+        duplicado = Setor.objects.filter(nome__iexact=nome).exclude(pk=self.instance.pk)
+        if duplicado.exists():
+            raise forms.ValidationError('Já existe um setor com esse nome.')
+        return nome
 
 
 class ConfirmarTrocaEPIForm(forms.Form):

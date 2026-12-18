@@ -28,138 +28,57 @@
 </div>
 {% endif %}
 
-<div class="inicio-grid">
-    <div class="inicio-coluna">
-        <section class="inicio-bloco--topo">
-            <div class="secao-topo">
-                <span class="secao-topo__titulo">Precisa da sua ação</span>
-                {% if total_itens_acao %}<span class="secao-topo__info">{{ total_itens_acao }} ite{{ total_itens_acao|pluralize:"m,ns" }} esperando ação</span>{% endif %}
-            </div>
-            <div class="lista-agrupada lista-agrupada--acoes">
-                {% for item in itens_acao %}
-                <a href="{{ item.url }}" class="lista-agrupada__item">
-                    {% if 'contrato' in item.titulo %}
-                    <span class="lista-agrupada__icone">{% icon 'pen' %}</span>
-                    {% elif 'validar' in item.titulo %}
-                    <span class="lista-agrupada__icone">{% icon 'check-square' %}</span>
-                    {% elif 'venc' in item.titulo %}
-                    <span class="lista-agrupada__icone lista-agrupada__icone--alerta">{% icon 'umbrella' %}</span>
-                    {% elif 'férias' in item.titulo %}
-                    <span class="lista-agrupada__icone">{% icon 'umbrella' %}</span>
-                    {% elif 'ponto' in item.titulo %}
-                    <span class="lista-agrupada__icone">{% icon 'clock' %}</span>
-                    {% else %}
-                    <span class="lista-agrupada__icone">{% icon 'file' %}</span>
-                    {% endif %}
-                    <span class="lista-agrupada__corpo">
-                        <span class="lista-agrupada__titulo">{{ item.titulo }}</span>
-                        <span class="lista-agrupada__sub">{{ item.subtitulo }}</span>
-                    </span>
-                    <span class="lista-agrupada__acao">Resolver</span>
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                {% empty %}
-                <div class="lista-agrupada__vazio">{% icon 'check-circle' %} Tudo em dia por aqui.</div>
-                {% endfor %}
-            </div>
-        </section>
+{% if setores_gerir != None %}
+<button type="button" class="card gerir-setores" data-abrir-setores>
+    <span class="gerir-setores__icone">{% icon 'briefcase' %}</span>
+    <span class="gerir-setores__texto">
+        <span class="gerir-setores__titulo">Gerir setores</span>
+        <span class="gerir-setores__sub">{{ setores_gerir|length }} setor{{ setores_gerir|length|pluralize:",es" }} cadastrado{{ setores_gerir|length|pluralize }} · criar, editar e excluir</span>
+    </span>
+    {% icon 'chevron-right' 'gerir-setores__seta' %}
+</button>
+{% endif %}
 
-        <div class="card">
-            <div class="card__header">
-                <span class="card__title">Funcionários por setor</span>
-            </div>
-            {% for item in funcionarios_por_setor %}
-            <div class="setor-item">
-                <div class="setor-item__topo">
-                    <span>{{ item.setor__nome }}</span>
-                    <span class="setor-item__valor">{{ item.total }}</span>
-                </div>
-                <div class="progress">
-                    <div class="progress__bar" style="width: {% widthratio item.total maior_total_setor 100 %}%;"></div>
-                </div>
-            </div>
-            {% empty %}
-            <p>Nenhum funcionário ativo neste escopo.</p>
-            {% endfor %}
+<div class="graficos-grid" data-url="{% url 'dashboard_dados' %}">
+    <section class="card grafico" id="grafico-setores" aria-labelledby="grafico-setores-titulo">
+        <h2 class="grafico__titulo" id="grafico-setores-titulo">Funcionários ativos por setor</h2>
+        <p class="grafico__sub" data-resumo></p>
+        <div class="grafico__filtros">
+            <input type="search" data-filtro="busca" placeholder="Filtrar setor" aria-label="Filtrar setor por nome" autocomplete="off">
+            <select data-filtro="limite" aria-label="Quantidade de setores">
+                <option value="10">10 maiores</option>
+                <option value="20">20 maiores</option>
+                <option value="0">Todos</option>
+            </select>
         </div>
-    </div>
+        <div class="barras" data-barras aria-live="polite"></div>
+    </section>
 
-    <div class="inicio-coluna">
-        <section class="inicio-bloco--topo">
-            <div class="secao-topo">
-                <span class="secao-topo__titulo">Atalhos</span>
-            </div>
-            <div class="lista-agrupada lista-agrupada--atalhos">
-                {% if usuario_atual.papel == 'gestor' %}
-                <a href="{% url 'listar_funcionarios' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'users' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Minha equipe</span></span>
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'gestor_listar_ferias' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'umbrella' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Férias da equipe</span></span>
-                    {% if badge_ferias_total %}<span class="nav-badge">{{ badge_ferias_total }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'ponto:ponto_equipe' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'clock' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Ponto da equipe</span></span>
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                {% endif %}
-                {% if usuario_atual.eh_dp_ou_rh %}
-                {% if usuario_atual.papel != 'gestor' %}{# gestor com acesso de RH já tem equipe e férias acima #}
-                <a href="{% url 'listar_funcionarios' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'users' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Funcionários</span></span>
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'concluir_ferias' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'umbrella' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Férias</span></span>
-                    {% if badge_ferias_total %}<span class="nav-badge">{{ badge_ferias_total }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                {% endif %}
-                <a href="{% url 'ponto:ajustes_pendentes' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'clock' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Correções de ponto</span></span>
-                    {% if badge_ajustes_pendentes %}<span class="nav-badge">{{ badge_ajustes_pendentes }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'terceiros:listar_empresas' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'briefcase' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Terceiros</span></span>
-                    {% if badge_terceiros %}<span class="nav-badge">{{ badge_terceiros }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'listar_comodatos' %}{% if badge_comodatos %}?pendentes=1{% endif %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'file' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Comodatos</span></span>
-                    {% if badge_comodatos %}<span class="nav-badge">{{ badge_comodatos }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'pedidos_senha' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'key' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Pedidos de senha</span></span>
-                    {% if badge_pedidos_senha %}<span class="nav-badge">{{ badge_pedidos_senha }}</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                {% endif %}
-                <a href="{% url 'solicitar_ferias' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'calendar-plus' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Minhas férias</span></span>
-                    {% if aviso_ferias_pendente %}<span class="nav-badge">1</span>{% endif %}
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-                <a href="{% url 'meus_documentos' %}" class="lista-agrupada__item">
-                    <span class="lista-agrupada__icone">{% icon 'folder' %}</span>
-                    <span class="lista-agrupada__corpo"><span class="lista-agrupada__titulo">Meus documentos</span></span>
-                    {% icon 'chevron-right' 'lista-agrupada__seta' %}
-                </a>
-            </div>
-        </section>
-    </div>
+    <section class="card grafico" id="grafico-movimentacao" aria-labelledby="grafico-mov-titulo">
+        <h2 class="grafico__titulo" id="grafico-mov-titulo">Admissões e demissões por setor</h2>
+        <p class="grafico__sub" data-resumo></p>
+        <div class="grafico__filtros">
+            <select data-filtro="semestre" aria-label="Semestre"></select>
+            <select data-filtro="serie" aria-label="Movimentação">
+                <option value="ambos">Admissões e demissões</option>
+                <option value="admissoes">Só admissões</option>
+                <option value="demissoes">Só demissões</option>
+            </select>
+            <input type="search" data-filtro="busca" placeholder="Filtrar setor" aria-label="Filtrar setor por nome" autocomplete="off">
+            <select data-filtro="limite" aria-label="Quantidade de setores">
+                <option value="10">10 maiores</option>
+                <option value="20">20 maiores</option>
+                <option value="0">Todos</option>
+            </select>
+        </div>
+        <ul class="legenda" data-legenda>
+            <li><span class="legenda__marca legenda__marca--admissoes"></span>Admissões</li>
+            <li><span class="legenda__marca legenda__marca--demissoes"></span>Demissões</li>
+        </ul>
+        <div class="barras" data-barras aria-live="polite"></div>
+        <p class="grafico__nota">Demissões entram com a data registrada ao inativar na ficha ou na importação da planilha.</p>
+    </section>
 </div>
+<script src="{% static_v 'js/graficos.js' %}" defer></script>
+{% if setores_gerir != None %}{% include 'funcionarios/rh/_modal_gerir_setores.html' %}{% endif %}
 {% endblock %}

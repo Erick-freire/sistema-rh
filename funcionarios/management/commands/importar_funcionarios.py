@@ -96,6 +96,7 @@ class Command(BaseCommand):
                             'telefone': telefone,
                             'endereco': endereco,
                             'data_admissao': data_admissao,
+                            'data_demissao': data_demissao if status == 'inativo' else None,
                         }
                     )
                     if criado:

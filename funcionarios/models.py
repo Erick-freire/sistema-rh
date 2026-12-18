@@ -100,6 +100,12 @@ class Funcionario(models.Model):
         help_text='Usado para preencher o contrato de experiência gerado em PDF.'
     )
     data_admissao = models.DateField(null=True, blank=True)
+    data_demissao = models.DateField(
+        null=True,
+        blank=True,
+        help_text='Data do desligamento. Preenchida ao inativar pela ficha e pela importação da '
+                  'planilha; alimenta os gráficos de demissões da tela inicial.'
+    )
     data_base_ferias = models.DateField(
         null=True,
         blank=True,

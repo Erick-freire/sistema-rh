@@ -1,0 +1,155 @@
+{% load rh_icons %}
+{% comment %}
+Janela "Gerir setores" da tela inicial do RH: filtro por nome, criação, edição
+(nome e gestor) e exclusão. Cada ação é um POST que volta para o início com
+?gerir_setores=1, e esse parâmetro reabre a janela já com a lista atualizada.
+Espera: setores_gerir (com total_ativos), gestores_possiveis, abrir_gerir_setores.
+{% endcomment %}
+<div class="modal-backdrop modal-setores" id="modal-setores" data-abrir="{{ abrir_gerir_setores|yesno:'1,0' }}" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-setores-titulo">
+        <div class="modal__header">
+            <h2 class="modal__title" id="modal-setores-titulo">Gerir setores</h2>
+            <button type="button" class="modal__close btn-fechar-modal" id="modal-setores-fechar" aria-label="Fechar">{% icon 'x' %}</button>
+        </div>
+
+        <div class="setores-barra">
+            <input type="search" id="setores-filtro" placeholder="Filtrar setor por nome" aria-label="Filtrar setor por nome" autocomplete="off">
+            <button type="button" class="btn-primario btn-sm" id="setores-novo">{% icon 'plus' %} Novo setor</button>
+        </div>
+
+        <form method="post" action="{% url 'criar_setor' %}" class="setores-form" id="setores-form-novo" hidden>
+            {% csrf_token %}
+            <div class="setores-form__campos">
+                <label>Nome do setor
+                    <input type="text" name="nome" maxlength="100" required data-maiusculo autocomplete="off">
+                </label>
+                <label>Gestor responsável
+                    <select name="gestor" required>
+                        <option value="">Selecione o gestor</option>
+                        {% for g in gestores_possiveis %}<option value="{{ g.id }}">{{ g.nome }}{% if g.matricula %} ({{ g.matricula }}){% endif %}</option>{% endfor %}
+                    </select>
+                </label>
+            </div>
+            <div class="setores-form__acoes">
+                <button type="button" class="btn-outline btn-sm" id="setores-cancelar-novo">Cancelar</button>
+                <button type="submit" class="btn-primario btn-sm">Criar setor</button>
+            </div>
+        </form>
+
+        <ul class="setores-lista" id="setores-lista">
+            {% for setor in setores_gerir %}
+            <li class="setores-linha" data-nome="{{ setor.nome|lower }}">
+                <div class="setores-linha__exibe">
+                    <div class="setores-linha__texto">
+                        <span class="setores-linha__nome">{{ setor.nome }}</span>
+                        <span class="setores-linha__sub">
+                            Gestor: {% if setor.gestor %}{{ setor.gestor.nome }}{% else %}<em>não definido</em>{% endif %}
+                            · {{ setor.total_ativos }} ativo{{ setor.total_ativos|pluralize }}
+                        </span>
+                    </div>
+                    <div class="setores-linha__acoes">
+                        <button type="button" class="btn-outline btn-sm" data-setor-editar>{% icon 'pen' %} Editar</button>
+                        <form method="post" action="{% url 'excluir_setor' setor.id %}" style="margin: 0;">
+                            {% csrf_token %}
+                            <button type="submit" class="btn-outline btn-sm"
+                                    data-confirmar-titulo="Excluir setor"
+                                    data-confirmar="Excluir o setor {{ setor.nome }}? A matriz de EPI dele também será apagada. Só é possível se não houver funcionários nem regras de prêmio vinculados.">
+                                {% icon 'trash' %} Excluir
+                            </button>
+                        </form>
+                    </div>
+                </div>
+                <form method="post" action="{% url 'editar_setor' setor.id %}" class="setores-form setores-linha__edita" hidden>
+                    {% csrf_token %}
+                    <div class="setores-form__campos">
+                        <label>Nome do setor
+                            <input type="text" name="nome" value="{{ setor.nome }}" maxlength="100" required data-maiusculo autocomplete="off">
+                        </label>
+                        <label>Gestor responsável
+                            <select name="gestor" required>
+                                <option value="">Selecione o gestor</option>
+                                {% for g in gestores_possiveis %}<option value="{{ g.id }}"{% if g.id == setor.gestor_id %} selected{% endif %}>{{ g.nome }}{% if g.matricula %} ({{ g.matricula }}){% endif %}</option>{% endfor %}
+                                {% if setor.gestor and setor.gestor.status != 'ativo' %}<option value="{{ setor.gestor_id }}" selected>{{ setor.gestor.nome }} (inativo)</option>{% endif %}
+                            </select>
+                        </label>
+                    </div>
+                    <div class="setores-form__acoes">
+                        <button type="button" class="btn-outline btn-sm" data-setor-cancelar>Cancelar</button>
+                        <button type="submit" class="btn-primario btn-sm">Salvar</button>
+                    </div>
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="setores-vazio" id="setores-vazio" hidden>Nenhum setor encontrado.</p>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var modal = document.getElementById('modal-setores');
+    if (!modal) return;
+    var filtro = document.getElementById('setores-filtro');
+    var linhas = Array.prototype.slice.call(modal.querySelectorAll('.setores-linha'));
+    var vazio = document.getElementById('setores-vazio');
+    var formNovo = document.getElementById('setores-form-novo');
+
+    function abrir() { modal.hidden = false; filtro.focus(); }
+    function fechar() { modal.hidden = true; }
+
+    document.querySelectorAll('[data-abrir-setores]').forEach(function (b) { b.addEventListener('click', abrir); });
+    document.getElementById('modal-setores-fechar').addEventListener('click', fechar);
+    modal.addEventListener('click', function (e) { if (e.target === modal) fechar(); });
+    document.addEventListener('keydown', function (e) {
+        var confirmacao = document.getElementById('modal-confirmacao');
+        if (e.key === 'Escape' && !modal.hidden && !(confirmacao && !confirmacao.hidden)) fechar();
+    });
+    if (modal.dataset.abrir === '1') {
+        abrir();
+        // Limpa o parâmetro para que recarregar a página não reabra a janela.
+        if (window.history.replaceState) window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    // Filtro por nome (sem acento e sem diferença de caixa).
+    function normalizar(t) { return t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+    filtro.addEventListener('input', function () {
+        var termo = normalizar(filtro.value.trim());
+        var visiveis = 0;
+        linhas.forEach(function (l) {
+            var mostra = normalizar(l.dataset.nome).indexOf(termo) !== -1;
+            l.hidden = !mostra;
+            if (mostra) visiveis++;
+        });
+        vazio.hidden = visiveis !== 0;
+    });
+
+    // Nome sempre em maiúsculas enquanto digita.
+    modal.addEventListener('input', function (e) {
+        if (!e.target.matches('[data-maiusculo]')) return;
+        var pos = e.target.selectionStart;
+        e.target.value = e.target.value.toUpperCase();
+        e.target.setSelectionRange(pos, pos);
+    });
+
+    document.getElementById('setores-novo').addEventListener('click', function () {
+        formNovo.hidden = false;
+        formNovo.querySelector('input[name=nome]').focus();
+    });
+    document.getElementById('setores-cancelar-novo').addEventListener('click', function () {
+        formNovo.reset();
+        formNovo.hidden = true;
+    });
+
+    linhas.forEach(function (linha) {
+        var exibe = linha.querySelector('.setores-linha__exibe');
+        var edita = linha.querySelector('.setores-linha__edita');
+        linha.querySelector('[data-setor-editar]').addEventListener('click', function () {
+            exibe.hidden = true; edita.hidden = false;
+            edita.querySelector('input[name=nome]').focus();
+        });
+        linha.querySelector('[data-setor-cancelar]').addEventListener('click', function () {
+            edita.reset(); edita.hidden = true; exibe.hidden = false;
+        });
+    });
+});
+</script>

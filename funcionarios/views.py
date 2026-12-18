@@ -1,7 +1,7 @@
 import io
 import os
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 
 import requests
 from django.conf import settings
@@ -21,7 +21,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.utils import timezone
 from django.template.loader import render_to_string
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.views.decorators.http import require_POST
@@ -32,14 +32,14 @@ from .arquivos import resposta_de_arquivo, resposta_de_arquivo_revalidada, valid
 from .decorators import papel_required
 from .models import (
     Atestado, Usuario, Funcionario, Documento, TipoDocumento, SolicitacaoFerias, AvisoFerias,
-    TermoComodato, ItemCatalogoComodato, SolicitacaoSenha, FichaEPI, MENSAGEM_ALTERACAO_RESTRITA,
+    TermoComodato, ItemCatalogoComodato, SolicitacaoSenha, FichaEPI, MENSAGEM_ALTERACAO_RESTRITA, Setor,
 )
 from .perfis import TIPO_TERCEIRO, perfil_de_acesso, usuario_de
 from .pwa_views import desvincular_push_da_sessao
 from .forms import (
     MeuPerfilForm, FotoPerfilForm, EnviarDocumentoForm, FuncionarioForm, PreCadastroFuncionarioForm,
     DadosCadastraisForm, SolicitarFeriasForm, ProporOutraDataForm, SugerirAlteracaoForm, AvisoFeriasForm,
-    RejeitarDocumentoForm, AtestadoForm, TermoComodatoForm, ItemComodatoFormSet,
+    RejeitarDocumentoForm, AtestadoForm, TermoComodatoForm, ItemComodatoFormSet, SetorForm,
 )
 from .utils import formatar_cpf, formatar_moeda, salario_por_extenso, data_por_extenso, data_curta_por_extenso
 
@@ -296,70 +296,10 @@ def dashboard_rh_view(request):
     agora = timezone.localtime(timezone.now())
     hoje = agora.date()
 
-    funcionarios_ativos = funcionarios_do_escopo.filter(status='ativo')
-    funcionarios_por_setor = funcionarios_ativos.values('setor__nome').annotate(total=Count('id')).order_by('-total')
-    maior_total_setor = max([item['total'] for item in funcionarios_por_setor], default=0)
-
-    ferias_rh_qs = SolicitacaoFerias.objects.filter(
-        status='pendente_rh', funcionario__in=funcionarios_do_escopo
-    ).select_related('funcionario').order_by('atualizado_em')
-
-    # ---- Feed "Precisa da sua ação": junta tudo que só o RH consegue resolver ----
-    itens_acao = []
-
-    for f in funcionarios_do_escopo.filter(status='em_validacao'):
-        total_docs = f.documentos.count()
-        sufixo_docs = '' if total_docs == 1 else 's'
-        itens_acao.append({
-            'titulo': f'{f.nome} — validar cadastro',
-            'subtitulo': f'{total_docs} documento{sufixo_docs} enviados, aguardando análise',
-            'url': reverse('detalhe_funcionario', args=[f.id]),
-        })
-
-    for s in ferias_rh_qs:
-        itens_acao.append({
-            'titulo': f'{s.funcionario.nome} — concluir férias',
-            'subtitulo': f'aprovada pelo gestor em {timezone.localtime(s.atualizado_em).strftime("%d/%m")}',
-            'url': reverse('concluir_ferias'),
-        })
-
+    # Férias que vencem em até 30 dias, sem solicitação: único aviso que a tela inicial mantém.
     avisos_sem_solicitacao = AvisoFerias.objects.filter(
         funcionario__in=funcionarios_do_escopo, solicitacoes_geradas__isnull=True,
-    ).select_related('funcionario').order_by('data_prevista')
-    for aviso in avisos_sem_solicitacao:
-        dias = (aviso.data_prevista - hoje).days
-        if dias >= 0:
-            titulo_aviso = f'{aviso.funcionario.nome} — férias vencem em {dias} dia{"s" if dias != 1 else ""}'
-        else:
-            titulo_aviso = f'{aviso.funcionario.nome} — férias venceram há {abs(dias)} dia{"s" if abs(dias) != 1 else ""}'
-        itens_acao.append({
-            'titulo': titulo_aviso,
-            'subtitulo': 'sem solicitação registrada',
-            'url': reverse('rh_vencimento_ferias'),
-        })
-
-    for f in funcionarios_do_escopo.filter(status='aguardando_assinatura'):
-        contrato = f.documentos.filter(tipo_documento__eh_contrato=True).order_by('-data_upload').first()
-        if contrato:
-            dias_gerado = (hoje - timezone.localtime(contrato.data_upload).date()).days
-            subtitulo = f'gerado há {dias_gerado} dia{"s" if dias_gerado != 1 else ""}'
-        else:
-            subtitulo = 'aguardando geração'
-        itens_acao.append({
-            'titulo': f'{f.nome} — contrato sem assinatura',
-            'subtitulo': subtitulo,
-            'url': reverse('detalhe_funcionario', args=[f.id]),
-        })
-
-    ajustes_pendentes_count = AjustePonto.objects.filter(
-        status='pendente', funcionario__in=funcionarios_do_escopo
-    ).count()
-    if ajustes_pendentes_count:
-        itens_acao.append({
-            'titulo': f'{ajustes_pendentes_count} correç{"ão" if ajustes_pendentes_count == 1 else "ões"} de ponto para analisar',
-            'subtitulo': 'pedidas pelos colaboradores',
-            'url': reverse('ponto:ajustes_pendentes'),
-        })
+    )
 
     if agora.hour < 12:
         saudacao = 'Bom dia'
@@ -372,12 +312,183 @@ def dashboard_rh_view(request):
         'saudacao': saudacao,
         'nome_usuario': funcionario_atual.primeiro_nome,
         'data_extenso': data_curta_por_extenso(hoje),
-        'funcionarios_por_setor': funcionarios_por_setor,
-        'maior_total_setor': maior_total_setor,
-        'itens_acao': itens_acao[:5],
-        'total_itens_acao': len(itens_acao),
         'avisos_vencendo_30_dias': avisos_sem_solicitacao.filter(data_prevista__lte=hoje + timedelta(days=30)).count(),
+        **_contexto_gerir_setores(request, usuario),
     })
+
+
+# ---------- Gráficos da tela inicial ----------
+
+def _semestre_de(dia):
+    return f'{dia.year}-{1 if dia.month <= 6 else 2}'
+
+
+def _rotulo_semestre(chave):
+    ano, semestre = chave.split('-')
+    return f'{semestre}º semestre de {ano}'
+
+
+def _intervalo_semestre(chave):
+    """'2026-2' -> (1º/jul/2026, 31/dez/2026). None se a chave for inválida."""
+    try:
+        ano, semestre = chave.split('-')
+        ano, semestre = int(ano), int(semestre)
+    except ValueError:
+        return None
+    if semestre not in (1, 2) or not 2000 <= ano <= 2100:
+        return None
+    if semestre == 1:
+        return date(ano, 1, 1), date(ano, 6, 30)
+    return date(ano, 7, 1), date(ano, 12, 31)
+
+
+def _semestres_disponiveis(escopo, hoje, maximo=12):
+    """Do semestre atual para trás, até o primeiro com admissão no escopo (no máximo `maximo`)."""
+    primeira = escopo.filter(data_admissao__isnull=False).order_by('data_admissao').values_list('data_admissao', flat=True).first()
+    ano, semestre = hoje.year, 1 if hoje.month <= 6 else 2
+    limite = _semestre_de(primeira) if primeira else f'{ano}-{semestre}'
+    chaves = []
+    while len(chaves) < maximo:
+        chave = f'{ano}-{semestre}'
+        chaves.append(chave)
+        if chave <= limite:
+            break
+        ano, semestre = (ano, 1) if semestre == 2 else (ano - 1, 2)
+    return [{'valor': c, 'rotulo': _rotulo_semestre(c)} for c in chaves]
+
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+def dashboard_dados_view(request):
+    """
+    Dados dos gráficos da tela inicial, direto do banco e já recortados pelo
+    escopo de quem pede (DP/RH: todos; gestor: a equipe).
+
+    grafico=funcionarios_por_setor  -> ativos hoje por setor
+    grafico=movimentacao            -> admissões e demissões por setor num semestre
+    Filtros: busca (nome do setor), limite (0 = todos), semestre (AAAA-S), serie.
+    """
+    escopo = request.user.usuario.funcionarios_que_opera()
+    hoje = timezone.localdate()
+    busca = (request.GET.get('busca') or '').strip()
+    try:
+        limite = max(0, min(int(request.GET.get('limite', 10)), 200))
+    except ValueError:
+        limite = 10
+    grafico = request.GET.get('grafico')
+
+    if busca:
+        escopo = escopo.filter(setor__nome__icontains=busca)
+
+    if grafico == 'funcionarios_por_setor':
+        linhas = escopo.filter(status='ativo').values('setor__nome').annotate(total=Count('id')).order_by('-total', 'setor__nome')
+        if limite:
+            linhas = linhas[:limite]
+        return JsonResponse({'setores': [{'nome': l['setor__nome'], 'total': l['total']} for l in linhas]})
+
+    if grafico == 'movimentacao':
+        semestres = _semestres_disponiveis(request.user.usuario.funcionarios_que_opera(), hoje)
+        chave = request.GET.get('semestre') or semestres[0]['valor']
+        intervalo = _intervalo_semestre(chave)
+        if intervalo is None:
+            return JsonResponse({'erro': 'Semestre inválido.'}, status=400)
+        inicio, fim = intervalo
+        serie = request.GET.get('serie', 'ambos')
+        if serie not in ('ambos', 'admissoes', 'demissoes'):
+            serie = 'ambos'
+
+        por_setor = {}
+        for campo, nome in (('data_admissao', 'admissoes'), ('data_demissao', 'demissoes')):
+            contagem = escopo.filter(**{f'{campo}__range': (inicio, fim)}).values('setor__nome').annotate(total=Count('id'))
+            for linha in contagem:
+                por_setor.setdefault(linha['setor__nome'], {'admissoes': 0, 'demissoes': 0})[nome] = linha['total']
+
+        def peso(item):
+            valores = item[1]
+            return valores['admissoes'] + valores['demissoes'] if serie == 'ambos' else valores[serie]
+
+        ordenados = sorted(((n, v) for n, v in por_setor.items() if peso((n, v)) > 0), key=lambda i: (-peso(i), i[0]))
+        if limite:
+            ordenados = ordenados[:limite]
+        return JsonResponse({
+            'semestre': chave,
+            'rotulo': _rotulo_semestre(chave),
+            'semestres': semestres,
+            'setores': [{'nome': n, **v} for n, v in ordenados],
+            'total_admissoes': sum(v['admissoes'] for v in por_setor.values()),
+            'total_demissoes': sum(v['demissoes'] for v in por_setor.values()),
+        })
+
+    return JsonResponse({'erro': 'Gráfico desconhecido.'}, status=400)
+
+
+# ---------- Gerir setores (janela da tela inicial) ----------
+
+def _contexto_gerir_setores(request, usuario):
+    """Dados da janela "Gerir setores" -- só para quem tem acesso de RH."""
+    if not usuario.eh_rh():
+        return {}
+    setores = Setor.objects.select_related('gestor').annotate(
+        total_ativos=Count('funcionarios', filter=Q(funcionarios__status='ativo'), distinct=True),
+    ).order_by('nome')
+    return {
+        'setores_gerir': setores,
+        'gestores_possiveis': Funcionario.objects.filter(status='ativo').order_by('nome'),
+        'abrir_gerir_setores': request.GET.get('gerir_setores') == '1',
+    }
+
+
+def _voltar_para_gerir_setores():
+    return redirect(f"{reverse('dashboard')}?gerir_setores=1")
+
+
+def _erros_do_form(form):
+    return ' '.join(erro for lista in form.errors.values() for erro in lista)
+
+
+@login_required
+@papel_required('rh')
+@require_POST
+def criar_setor_view(request):
+    form = SetorForm(request.POST)
+    if form.is_valid():
+        setor = form.save()
+        messages.success(request, f'Setor "{setor.nome}" criado.')
+    else:
+        messages.error(request, _erros_do_form(form))
+    return _voltar_para_gerir_setores()
+
+
+@login_required
+@papel_required('rh')
+@require_POST
+def editar_setor_view(request, setor_id):
+    setor = get_object_or_404(Setor, id=setor_id)
+    form = SetorForm(request.POST, instance=setor)
+    if form.is_valid():
+        setor = form.save()
+        messages.success(request, f'Setor "{setor.nome}" atualizado.')
+    else:
+        messages.error(request, _erros_do_form(form))
+    return _voltar_para_gerir_setores()
+
+
+@login_required
+@papel_required('rh')
+@require_POST
+def excluir_setor_view(request, setor_id):
+    setor = get_object_or_404(Setor, id=setor_id)
+    # A exclusão apagaria em cascata a matriz de EPI e as regras de prêmio do
+    # setor, e as pessoas (de qualquer status) são protegidas pelo banco.
+    if setor.funcionarios.exists():
+        messages.error(request, f'O setor "{setor.nome}" tem funcionários vinculados. Mude-os de setor antes de excluir.')
+    elif setor.regras_premio.exists():
+        messages.error(request, f'O setor "{setor.nome}" tem regras de prêmio da folha. Remova-as antes de excluir.')
+    else:
+        nome = setor.nome
+        setor.delete()
+        messages.success(request, f'Setor "{nome}" excluído.')
+    return _voltar_para_gerir_setores()
 
 
 # ---------- Meu Perfil ----------
@@ -1059,7 +1170,8 @@ def inativar_funcionario_view(request, funcionario_id):
         messages.info(request, f'{funcionario.nome} já está inativo.')
     else:
         funcionario.status = 'inativo'
-        funcionario.save(update_fields=['status'])
+        funcionario.data_demissao = timezone.localdate()
+        funcionario.save(update_fields=['status', 'data_demissao'])
         messages.success(
             request,
             f'{funcionario.nome} inativado. Não entra mais no sistema e sai do relógio na próxima sincronização.',
@@ -1086,7 +1198,8 @@ def reativar_funcionario_view(request, funcionario_id):
         messages.info(request, f'{funcionario.nome} já está ativo.')
     else:
         funcionario.status = 'ativo'
-        funcionario.save(update_fields=['status'])
+        funcionario.data_demissao = None
+        funcionario.save(update_fields=['status', 'data_demissao'])
         messages.success(
             request,
             f'{funcionario.nome} reativado. Volta a entrar no sistema e é cadastrado no relógio na próxima sincronização.',
@@ -1633,7 +1746,10 @@ def criar_comodato_view(request):
                 formset.instance = termo
                 formset.save()
 
-            messages.success(request, 'Termo de comodato criado com sucesso.')
+            if _gerar_pdf_comodato(termo):
+                messages.success(request, 'Termo de comodato criado e disponibilizado ao colaborador.')
+            else:
+                messages.warning(request, 'Comodato criado, mas o PDF não pôde ser gerado. Use "Gerar PDF" na lista.')
             return redirect('listar_comodatos')
     else:
         form = TermoComodatoForm()
@@ -1663,17 +1779,18 @@ def listar_comodatos_view(request):
         aguardando_rh=Case(When(status='em_validacao', then=Value(0)), default=Value(1), output_field=IntegerField()),
     ).order_by('aguardando_rh', '-gerado_em')
 
+    busca = request.GET.get('q', '').strip()
+    if busca:
+        comodatos = comodatos.filter(funcionario__nome__icontains=busca)
+
     return render(request, 'funcionarios/rh/listar_comodatos.html', {
         'comodatos': comodatos,
+        'busca': busca,
         'abrir_pendente': request.GET.get('pendentes') == '1',
     })
 
-@login_required
-@papel_required('rh', 'dp')
-@require_POST
-def gerar_pdf_comodato_view(request, comodato_id):
-    comodato = get_object_or_404(TermoComodato, id=comodato_id)
-
+def _gerar_pdf_comodato(comodato):
+    """Gera o termo em PDF, anexa ao comodato e avisa o colaborador. Devolve False se falhar."""
     caminho_logo = os.path.join(settings.BASE_DIR, 'static', 'img', 'logo-sotrigo.png')
 
     contexto = {
@@ -1694,18 +1811,25 @@ def gerar_pdf_comodato_view(request, comodato_id):
     buffer = io.BytesIO()
     pisa_status = pisa.CreatePDF(html, dest=buffer)
     if pisa_status.err:
-        messages.error(request, 'Não foi possível gerar o termo. Tente novamente.')
-        return redirect('listar_comodatos')
+        return False
 
-    pdf_bytes = buffer.getvalue()
     nome_arquivo = f'comodato_{comodato.id}_{comodato.funcionario.cpf}.pdf'
-
-    comodato.arquivo_gerado.save(nome_arquivo, ContentFile(pdf_bytes), save=False)
+    comodato.arquivo_gerado.save(nome_arquivo, ContentFile(buffer.getvalue()), save=False)
     comodato.status = 'aguardando_assinatura'
     comodato.save()
     notificacoes.comodato_para_assinar(comodato)
+    return True
 
-    messages.success(request, 'Termo de comodato gerado e disponibilizado ao colaborador.')
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def gerar_pdf_comodato_view(request, comodato_id):
+    # Só para termos antigos que ficaram sem PDF; os novos são gerados na criação.
+    comodato = get_object_or_404(TermoComodato, id=comodato_id)
+    if _gerar_pdf_comodato(comodato):
+        messages.success(request, 'Termo de comodato gerado e disponibilizado ao colaborador.')
+    else:
+        messages.error(request, 'Não foi possível gerar o termo. Tente novamente.')
     return redirect('listar_comodatos')
 
 @login_required

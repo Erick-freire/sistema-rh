@@ -1181,6 +1181,78 @@ a.item-card:hover, button.item-card:hover {
 }
 .setor-item__valor { font-weight: 700; }
 
+/* ---------- Gerir setores (cartão horizontal + janela da tela inicial) ---------- */
+
+.gerir-setores {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    margin-bottom: 28px;
+    text-align: left;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+.gerir-setores:hover { border-color: var(--color-primary-light); }
+.gerir-setores__icone {
+    display: inline-flex;
+    flex: none;
+    padding: 12px;
+    border-radius: var(--radius);
+    background-color: var(--color-border);
+    color: var(--color-primary);
+}
+.gerir-setores__texto { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.gerir-setores__titulo { font-weight: 700; font-size: 1.02rem; }
+.gerir-setores__sub { font-size: 0.85rem; color: var(--color-text-muted); }
+.gerir-setores__seta { flex: none; color: var(--color-text-muted); }
+
+.modal-backdrop.modal-setores { z-index: 60; }
+.modal-setores .modal .modal__title { margin: 0; font-size: 1.05rem; color: var(--color-text); }
+.modal-setores .modal { max-width: 760px; max-height: 88vh; overflow-y: auto; }
+.setores-barra { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.setores-barra input {
+    flex: 1; min-width: 0; margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    background-color: var(--color-surface);
+    color: var(--color-text);
+}
+.setores-barra input:focus {
+    outline: none;
+    border-color: var(--color-primary-light);
+    box-shadow: 0 0 0 3px rgba(74, 122, 87, 0.18);
+}
+.setores-form {
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 14px; margin-bottom: 12px;
+    border: 1px solid var(--color-border); border-radius: var(--radius);
+}
+.setores-form__campos { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.setores-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; font-weight: 600; }
+.setores-form input[data-maiusculo] { text-transform: uppercase; }
+.setores-form__acoes { display: flex; justify-content: flex-end; gap: 10px; }
+.setores-lista { list-style: none; margin: 0; padding: 0; }
+.setores-linha { padding: 12px 0; border-top: 1px solid var(--color-border); }
+.setores-linha:first-child { border-top: 0; }
+.setores-linha__exibe { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.setores-linha__texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setores-linha__nome { font-weight: 700; }
+.setores-linha__sub { font-size: 0.85rem; color: var(--color-text-muted); }
+.setores-linha__acoes { display: flex; gap: 8px; flex: none; }
+.setores-vazio { color: var(--color-text-muted); text-align: center; margin: 16px 0 4px; }
+.modal-setores [hidden] { display: none !important; }
+
+@media (max-width: 640px) {
+    .setores-form__campos { grid-template-columns: 1fr; }
+    .setores-linha__exibe { flex-direction: column; align-items: flex-start; }
+}
+
 .duas-colunas {
     display: grid;
     /* minmax(0, …): sem isso a coluna cresce até caber a palavra mais longa
@@ -2493,4 +2565,96 @@ form label.campo-numero__sn {
 
 @media (max-width: 640px) {
     .novo-horario__campos { grid-template-columns: 1fr; }
+}
+
+/* ---------- Gráficos da tela inicial (barras horizontais) ---------- */
+/* Mesma linguagem das barras de progresso: trilha clara, barra arredondada, verde
+   da marca para o que "tem" (ativos, admissões) e o laranja de destaque para o que "sai". */
+
+.graficos-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+    gap: 20px;
+    align-items: start;
+}
+.grafico { margin-bottom: 0; min-width: 0; display: flex; flex-direction: column; }
+/* `.content h2` é mais específico que a classe sozinha: repete o seletor para valer o margin 0. */
+.grafico .grafico__titulo { margin: 0; font-size: 1rem; font-weight: 700; line-height: 1.3; color: var(--color-text); }
+.grafico__sub { margin: 2px 0 16px; font-size: 0.85rem; color: var(--color-text-muted); min-height: 1.3em; }
+.grafico__nota {
+    margin: 16px 0 0; padding-top: 12px;
+    border-top: 1px solid var(--color-border);
+    font-size: 0.78rem; line-height: 1.4; color: var(--color-text-muted);
+}
+
+.grafico__filtros { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.grafico__filtros input,
+.grafico__filtros select {
+    flex: 1 1 150px; min-width: 0; width: auto; margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    font-family: var(--font-sans);
+    font-size: 0.88rem;
+    background-color: var(--color-surface);
+    color: var(--color-text);
+}
+.grafico__filtros input::placeholder { color: var(--color-text-muted); }
+.grafico__filtros input:hover,
+.grafico__filtros select:hover { border-color: var(--color-border-strong); }
+.grafico__filtros input:focus,
+.grafico__filtros select:focus {
+    outline: none;
+    border-color: var(--color-primary-light);
+    box-shadow: 0 0 0 3px rgba(74, 122, 87, 0.18);
+}
+
+.legenda {
+    display: flex; flex-wrap: wrap; gap: 6px 16px;
+    list-style: none; margin: -4px 0 12px; padding: 0;
+    font-size: 0.8rem; font-weight: 600; color: var(--color-text-muted);
+}
+.legenda[hidden] { display: none; }
+.legenda li { display: flex; align-items: center; gap: 6px; }
+.legenda__marca { width: 10px; height: 10px; border-radius: var(--radius-full); }
+.legenda__marca--admissoes { background-color: var(--color-primary); }
+.legenda__marca--demissoes { background-color: var(--color-accent); }
+
+.barras { display: flex; flex-direction: column; gap: 2px; transition: opacity 0.15s; }
+.barras[aria-busy="true"] { opacity: 0.5; }
+.barras__linha {
+    display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: 14px; align-items: center;
+    padding: 7px 8px; border-radius: var(--radius);
+}
+.barras__linha:hover,
+.barras__linha:focus-visible { background-color: var(--color-bg); outline: none; }
+.barras__linha:focus-visible { box-shadow: 0 0 0 3px rgba(74, 122, 87, 0.18); }
+.barras__nome {
+    font-size: 0.86rem; font-weight: 500; line-height: 1.25; color: var(--color-text);
+    overflow-wrap: anywhere;   /* o nome quebra em vez de ser cortado; o tooltip repete o texto */
+}
+.barras__trilha { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.barras__serie { display: flex; align-items: center; gap: 10px; }
+.barras__fundo {
+    flex: 1; min-width: 0; height: 8px;
+    background-color: var(--color-neutral-bg);
+    border-radius: var(--radius-full);
+    overflow: hidden;
+}
+.barras__barra {
+    display: block; height: 100%;
+    border-radius: var(--radius-full);
+    background-color: var(--color-primary);
+    transition: width 0.4s var(--easing);
+}
+.barras__barra--demissoes { background-color: var(--color-accent); }
+.barras__valor {
+    flex: none; min-width: 2.2ch; text-align: right;
+    font-size: 0.86rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--color-text);
+}
+.barras__vazio { margin: 8px 0; padding: 24px 0; text-align: center; font-size: 0.9rem; color: var(--color-text-muted); }
+
+@media (max-width: 520px) {
+    .grafico__filtros input, .grafico__filtros select { flex-basis: 100%; }
+    .barras__linha { grid-template-columns: 1fr; gap: 6px; }
 }

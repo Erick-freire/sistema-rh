@@ -12,6 +12,12 @@ Comodatos
     <a href="{% url 'criar_comodato' %}" class="btn">{% icon 'plus' %} Novo Comodato</a>
 </div>
 
+<form method="get" class="acoes-linha" style="margin-bottom: 16px;">
+    <input type="search" name="q" value="{{ busca }}" placeholder="Buscar por nome do funcionário" aria-label="Buscar por nome do funcionário" style="max-width: 360px;">
+    <button type="submit" class="btn-outline btn-sm">Buscar</button>
+    {% if busca %}<a href="{% url 'listar_comodatos' %}" class="btn-outline btn-sm">Limpar</a>{% endif %}
+</form>
+
 <div class="table-responsive">
     <table>
         <thead>
@@ -58,7 +64,7 @@ Comodatos
             </tr>
             {% empty %}
             <tr>
-                <td colspan="5">Nenhum comodato cadastrado ainda.</td>
+                <td colspan="5">{% if busca %}Nenhum comodato encontrado para "{{ busca }}".{% else %}Nenhum comodato cadastrado ainda.{% endif %}</td>
             </tr>
             {% endfor %}
         </tbody>
