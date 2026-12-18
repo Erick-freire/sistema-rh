@@ -222,7 +222,7 @@ Início
             <p>
                 <span class="badge-status
                     {% if solicitacao_ferias.status == 'aprovada' %}badge-status--aprovada
-                    {% elif solicitacao_ferias.status == 'adiada' %}badge-status--adiada
+                    {% elif solicitacao_ferias.status == 'adiada' or solicitacao_ferias.status == 'cancelada' %}badge-status--adiada
                     {% elif solicitacao_ferias.status == 'sugestao_gestor' %}badge-status--sugestao
                     {% else %}badge-status--aguardando{% endif %}">
                     {{ solicitacao_ferias.get_status_display }}

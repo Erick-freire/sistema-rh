@@ -10,42 +10,39 @@ Minhas Férias
 
 {% if aviso_pendente %}
 <div class="alert alert--aviso">
-    {% if tem_ativa %}
-    Seu gestor foi avisado que suas férias vencem em {{ funcionario.proxima_data_vencimento|date:"d/m/Y" }} (restam {{ funcionario.dias_pendentes_ferias }} dia(s) para tirar). Assim que sua solicitação atual for concluída, você poderá solicitar direto ao RH.
-    {% else %}
     Seu gestor já foi avisado que suas férias vencem em {{ funcionario.proxima_data_vencimento|date:"d/m/Y" }} — restam {{ funcionario.dias_pendentes_ferias }} dia(s) para tirar. Sua solicitação abaixo vai direto para o RH.
-    {% endif %}
 </div>
 {% endif %}
 
-{% if solicitacao_ativa.status == 'sugestao_gestor' %}
+{% for ativa in solicitacoes_ativas %}
+{% if ativa.status == 'sugestao_gestor' %}
 <div class="card" style="border-left: 3px solid var(--color-accent);">
     <span class="badge-status badge-status--sugestao">Gestor sugeriu alteração</span>
     <p style="margin: 10px 0 16px; font-size: 0.95rem;">
-        Você pediu <strong>{{ solicitacao_ativa.dias_solicitados }} dias</strong> a partir de {{ solicitacao_ativa.data_solicitada|date:"d/m/Y" }}, enviado em {{ solicitacao_ativa.criado_em|date:"d/m/Y" }}.
+        Você pediu <strong>{{ ativa.dias_solicitados }} dias</strong> a partir de {{ ativa.data_solicitada|date:"d/m/Y" }}, enviado em {{ ativa.criado_em|date:"d/m/Y" }}.
     </p>
 
     <div class="painel-credenciais">
         <div style="font-size: 0.82rem; color: var(--color-text-muted);">
-            {% if solicitacao_ativa.analisado_por_gestor %}{{ solicitacao_ativa.analisado_por_gestor.get_full_name|default:solicitacao_ativa.analisado_por_gestor.username }} sugeriu{% else %}Seu gestor sugeriu{% endif %}
+            {% if ativa.analisado_por_gestor %}{{ ativa.analisado_por_gestor.get_full_name|default:ativa.analisado_por_gestor.username }} sugeriu{% else %}Seu gestor sugeriu{% endif %}
         </div>
         <div style="font-weight: 700; font-size: 1.05rem; margin: 2px 0 8px;">
-            {{ solicitacao_ativa.data_sugerida|date:"d/m/Y" }} · {{ solicitacao_ativa.dias_sugeridos }} dias
+            {{ ativa.data_sugerida|date:"d/m/Y" }} · {{ ativa.dias_sugeridos }} dias
         </div>
-        {% if solicitacao_ativa.observacao_gestor %}
-        <p style="font-style: italic; color: var(--color-text-muted); font-size: 0.9rem;">"{{ solicitacao_ativa.observacao_gestor }}"</p>
+        {% if ativa.observacao_gestor %}
+        <p style="font-style: italic; color: var(--color-text-muted); font-size: 0.9rem;">"{{ ativa.observacao_gestor }}"</p>
         {% endif %}
     </div>
 
     <div style="display: flex; flex-direction: column; gap: 10px;">
-        <form method="post" action="{% url 'aceitar_sugestao_ferias' solicitacao_ativa.id %}">
+        <form method="post" action="{% url 'aceitar_sugestao_ferias' ativa.id %}">
             {% csrf_token %}
             <button type="submit" class="btn-primario btn-bloco"
-                    data-confirmar="Aceitar a data proposta pelo gestor ({{ solicitacao_ativa.data_sugerida|date:"d/m/Y" }})?"
-                    data-confirmar-titulo="Aceitar sugestão">Aceitar {{ solicitacao_ativa.data_sugerida|date:"d/m/Y" }}</button>
+                    data-confirmar="Aceitar a data proposta pelo gestor ({{ ativa.data_sugerida|date:"d/m/Y" }})?"
+                    data-confirmar-titulo="Aceitar sugestão">Aceitar {{ ativa.data_sugerida|date:"d/m/Y" }}</button>
         </form>
-        <a href="{% url 'propor_outra_data_ferias' solicitacao_ativa.id %}" class="btn-outline btn-bloco">Propor outra data</a>
-        <form method="post" action="{% url 'adiar_ferias' solicitacao_ativa.id %}">
+        <a href="{% url 'propor_outra_data_ferias' ativa.id %}" class="btn-outline btn-bloco">Propor outra data</a>
+        <form method="post" action="{% url 'adiar_ferias' ativa.id %}">
             {% csrf_token %}
             <button type="submit" class="btn-outline btn-bloco"
                     data-confirmar="Adiar suas férias? Uma nova solicitação será necessária depois."
@@ -53,41 +50,42 @@ Minhas Férias
         </form>
     </div>
 </div>
-
-{% elif tem_ativa %}
+{% else %}
 <div class="card">
-    <span class="badge-status badge-status--aguardando">{{ solicitacao_ativa.get_status_display }}</span>
+    <span class="badge-status badge-status--aguardando">{{ ativa.get_status_display }}</span>
     <p style="margin-top: 10px; font-size: 0.95rem;">
-        Solicitação de <strong>{{ solicitacao_ativa.dias_solicitados }} dias</strong> a partir de {{ solicitacao_ativa.data_solicitada|date:"d/m/Y" }}, enviada em {{ solicitacao_ativa.criado_em|date:"d/m/Y" }}.
+        Solicitação de <strong>{{ ativa.dias_solicitados }} dias</strong> ({{ ativa.data_solicitada|date:"d/m/Y" }} a {{ ativa.data_fim|date:"d/m/Y" }}), enviada em {{ ativa.criado_em|date:"d/m/Y" }}.
     </p>
 </div>
+{% endif %}
+{% endfor %}
 
-{% elif not pode_solicitar %}
+{% if not pode_solicitar %}
 <div class="card">
     <div class="alert alert--erro">
         {% icon 'alert-triangle' %} <span>Você ainda não completou 12 meses desde sua admissão. Faltam {{ dias_ate_direito }} dia(s) para adquirir o direito a férias.</span>
     </div>
 </div>
 
+{% elif saldo_dias <= 0 %}
+{% if tem_ativa %}
+<p class="item-card__subtitulo" style="margin: 4px 0 16px;">Todos os dias do seu saldo de férias já estão solicitados.</p>
+{% endif %}
+
 {% else %}
 <div class="card">
-    <div class="card__header"><span class="card__title">Nova solicitação</span></div>
-    <p class="item-card__subtitulo" style="margin: -8px 0 16px;">Escolha quando quer começar e quantos dias, a data de início deve ser pelo menos 30 dias após hoje. Após a solicitação seu pedido passará por análise, fique atento as notificações para acompanhar o resultado!.</p>
+    <div class="card__header"><span class="card__title">{% if tem_ativa %}Solicitar mais dias{% else %}Nova solicitação{% endif %}</span></div>
+    <p style="margin: -4px 0 12px; font-size: 0.95rem;">Você tem <strong>{{ saldo_dias }} {% if saldo_dias == 1 %}dia disponível{% else %}dias disponíveis{% endif %}</strong> para solicitar{% if tem_ativa %}, descontados os pedidos acima{% endif %}. Você pode dividir em vários períodos, escolhendo as datas.</p>
+    <p class="item-card__subtitulo" style="margin: -8px 0 16px;">Escolha o primeiro e o último dia das férias, a data de início deve ser pelo menos 30 dias após hoje. Após a solicitação seu pedido passará por análise, fique atento as notificações para acompanhar o resultado!</p>
     <form method="post">
         {% csrf_token %}
-        <label for="{{ form.data_solicitada.id_for_label }}">Início das férias</label>
+        <label for="{{ form.data_solicitada.id_for_label }}">{{ form.data_solicitada.label }}</label>
         {{ form.data_solicitada }}
         {{ form.data_solicitada.errors }}
 
-        <label style="margin-top: 16px;">Quantidade de dias</label>
-        <div class="filtros-status" id="dias-chips">
-            <button type="button" class="chip" data-dias="30">30 dias</button>
-            <button type="button" class="chip" data-dias="20">20 dias</button>
-            <button type="button" class="chip" data-dias="15">15 dias</button>
-            <button type="button" class="chip" data-dias="10">10 dias</button>
-        </div>
-        {{ form.dias_solicitados }}
-        {{ form.dias_solicitados.errors }}
+        <label for="{{ form.data_fim.id_for_label }}" style="margin-top: 16px;">{{ form.data_fim.label }} <span class="item-card__subtitulo">({{ form.data_fim.help_text }})</span></label>
+        {{ form.data_fim }}
+        {{ form.data_fim.errors }}
 
         <div id="ferias-resumo" class="painel-credenciais" style="display: none;"></div>
 
@@ -96,49 +94,39 @@ Minhas Férias
 </div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
-    var chips = document.getElementById('dias-chips');
-    var campoDias = document.getElementById('{{ form.dias_solicitados.id_for_label }}');
-    var campoData = document.getElementById('{{ form.data_solicitada.id_for_label }}');
+    var campoInicio = document.getElementById('{{ form.data_solicitada.id_for_label }}');
+    var campoFim = document.getElementById('{{ form.data_fim.id_for_label }}');
     var resumo = document.getElementById('ferias-resumo');
     var saldoDias = {{ saldo_dias|default:0 }};
-    if (!chips || !campoDias) return;
+    if (!campoInicio || !campoFim) return;
 
-    function marcar(valor) {
-        chips.querySelectorAll('.chip').forEach(function (chip) {
-            chip.classList.toggle('chip--ativo', chip.dataset.dias === String(valor));
-        });
-    }
+    function data(valor) { return new Date(valor + 'T00:00:00'); }
 
     function atualizarResumo() {
-        var dias = parseInt(campoDias.value, 10);
-        if (!campoData || !campoData.value || !dias) {
+        // O fim não pode ser antes do início: o seletor já bloqueia esses dias.
+        if (campoInicio.value) campoFim.min = campoInicio.value;
+        if (!campoInicio.value || !campoFim.value) {
             resumo.style.display = 'none';
             return;
         }
-        var inicio = new Date(campoData.value + 'T00:00:00');
-        var volta = new Date(inicio);
-        volta.setDate(volta.getDate() + dias);
-        var voltaFormatada = volta.toLocaleDateString('pt-BR');
-        var restante = saldoDias - dias;
-        resumo.innerHTML = 'Você volta ao trabalho em <strong>' + voltaFormatada + '</strong>. Restarão <strong>' +
-            Math.max(restante, 0) + ' dias</strong> do seu saldo.';
+        var inicio = data(campoInicio.value);
+        var fim = data(campoFim.value);
+        var dias = Math.round((fim - inicio) / 86400000) + 1;
+        if (dias < 1) {
+            resumo.innerHTML = 'O fim das férias não pode ser antes do início.';
+            resumo.style.display = 'block';
+            return;
+        }
+        var volta = new Date(fim);
+        volta.setDate(volta.getDate() + 1);
+        resumo.innerHTML = 'Período de <strong>' + dias + (dias === 1 ? ' dia' : ' dias') + '</strong>. ' +
+            'Você volta ao trabalho em <strong>' + volta.toLocaleDateString('pt-BR') + '</strong>. ' +
+            'Restarão <strong>' + Math.max(saldoDias - dias, 0) + ' dias</strong> do seu saldo.';
         resumo.style.display = 'block';
     }
 
-    chips.querySelectorAll('.chip').forEach(function (chip) {
-        chip.addEventListener('click', function () {
-            campoDias.value = chip.dataset.dias;
-            marcar(chip.dataset.dias);
-            atualizarResumo();
-        });
-    });
-    campoDias.addEventListener('input', function () {
-        marcar(campoDias.value);
-        atualizarResumo();
-    });
-    if (campoData) campoData.addEventListener('change', atualizarResumo);
-
-    marcar(campoDias.value);
+    campoInicio.addEventListener('change', atualizarResumo);
+    campoFim.addEventListener('change', atualizarResumo);
     atualizarResumo();
 });
 </script>

@@ -170,6 +170,7 @@ Concluir Férias
                 <th>Setor</th>
                 <th>Início</th>
                 <th>Fim</th>
+                {% if pode_concluir %}<th>Ações</th>{% endif %}
             </tr>
         </thead>
         <tbody>
@@ -185,10 +186,20 @@ Concluir Férias
                 <td>{{ s.funcionario.setor }}</td>
                 <td>{{ s.data_solicitada|date:"d/m/Y" }}</td>
                 <td>{{ s.data_fim|date:"d/m/Y" }}</td>
+                {% if pode_concluir %}
+                <td>
+                    <form method="post" action="{% url 'rh_cancelar_ferias' s.id %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn-perigo btn-sm"
+                                data-confirmar="Cancelar as férias de {{ s.funcionario.nome }} ({{ s.data_solicitada|date:'d/m/Y' }} a {{ s.data_fim|date:'d/m/Y' }})? Elas deixam de valer, os dias de férias continuam com o colaborador e o período sai do espelho de ponto."
+                                data-confirmar-titulo="Cancelar férias">Cancelar</button>
+                    </form>
+                </td>
+                {% endif %}
             </tr>
             {% empty %}
             <tr>
-                <td colspan="5">Nenhuma férias confirmada no momento.</td>
+                <td colspan="{% if pode_concluir %}6{% else %}5{% endif %}">Nenhuma férias confirmada no momento.</td>
             </tr>
             {% endfor %}
         </tbody>
@@ -211,6 +222,14 @@ Concluir Férias
         <div style="font-size: 0.88rem;">
             Entra de férias de <strong>{{ s.data_solicitada|date:"d/m/Y" }}</strong> até <strong>{{ s.data_fim|date:"d/m/Y" }}</strong>
         </div>
+        {% if pode_concluir %}
+        <form method="post" action="{% url 'rh_cancelar_ferias' s.id %}">
+            {% csrf_token %}
+            <button type="submit" class="btn-perigo btn-bloco"
+                    data-confirmar="Cancelar as férias de {{ s.funcionario.nome }} ({{ s.data_solicitada|date:'d/m/Y' }} a {{ s.data_fim|date:'d/m/Y' }})? Elas deixam de valer, os dias de férias continuam com o colaborador e o período sai do espelho de ponto."
+                    data-confirmar-titulo="Cancelar férias">Cancelar férias</button>
+        </form>
+        {% endif %}
     </div>
     {% empty %}
     <p>Nenhuma férias confirmada no momento.</p>

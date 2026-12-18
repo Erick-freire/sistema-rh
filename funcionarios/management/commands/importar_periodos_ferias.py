@@ -268,6 +268,11 @@ class Command(BaseCommand):
         funcionario.save()
 
         for gozo_ini, _gozo_fim, dias, abono in dados['gozos']:
+            # Férias canceladas pelo RH não voltam a valer numa reimportação.
+            if SolicitacaoFerias.objects.filter(
+                funcionario=funcionario, data_solicitada=parse_data(gozo_ini), status='cancelada',
+            ).exists():
+                continue
             _, criada = SolicitacaoFerias.objects.update_or_create(
                 funcionario=funcionario,
                 data_solicitada=parse_data(gozo_ini),

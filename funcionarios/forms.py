@@ -183,15 +183,33 @@ class PreCadastroFuncionarioForm(forms.ModelForm):
         return cpf
 
 class SolicitarFeriasForm(forms.ModelForm):
+    """
+    O colaborador marca o primeiro e o último dia das férias; a quantidade de dias
+    (`dias_solicitados`) é calculada daí -- as duas datas são inclusivas, então
+    de 10/02 a 11/02 são 2 dias, e o espelho/`data_fim` do model batem com o que
+    ele escolheu.
+    """
+    MAXIMO_DIAS = 30
+
     data_solicitada = forms.DateField(
         widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
         input_formats=['%Y-%m-%d'],
-        label='Data de início desejada',
+        label='Início das férias',
+    )
+    data_fim = forms.DateField(
+        widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+        input_formats=['%Y-%m-%d'],
+        label='Fim das férias',
+        help_text='Último dia de férias.',
     )
 
     class Meta:
         model = SolicitacaoFerias
-        fields = ['data_solicitada', 'dias_solicitados']
+        fields = ['data_solicitada']
+
+    def __init__(self, *args, funcionario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.funcionario = funcionario
 
     def clean_data_solicitada(self):
         from datetime import timedelta
@@ -203,6 +221,49 @@ class SolicitarFeriasForm(forms.ModelForm):
                 'A data de início das férias deve ser pelo menos 30 dias após hoje.'
             )
         return data
+
+    def _validar_contra_o_que_ja_existe(self, inicio, fim, dias):
+        """Saldo e sobreposição com outros pedidos em análise ou férias confirmadas."""
+        disponiveis = self.funcionario.dias_ferias_disponiveis_para_solicitar()
+        if dias > disponiveis:
+            self.add_error('data_fim', (
+                f'O período tem {dias} dias, mas você só tem {disponiveis} '
+                f'{"dia disponível" if disponiveis == 1 else "dias disponíveis"} para solicitar.'
+            ))
+            return False
+        outros = self.funcionario.solicitacoes_ferias.filter(
+            status__in=[*SolicitacaoFerias.STATUS_EM_ANALISE, 'aprovada'],
+        )
+        for outro in outros:
+            if inicio <= outro.data_fim and fim >= outro.data_solicitada:
+                self.add_error('data_fim', (
+                    f'Esse período se sobrepõe a outra solicitação sua '
+                    f'({outro.data_solicitada:%d/%m/%Y} a {outro.data_fim:%d/%m/%Y}).'
+                ))
+                return False
+        return True
+
+    def clean(self):
+        cleaned = super().clean()
+        inicio = cleaned.get('data_solicitada')
+        fim = cleaned.get('data_fim')
+        if inicio and fim:
+            if fim < inicio:
+                self.add_error('data_fim', 'O fim das férias não pode ser antes do início.')
+            else:
+                dias = (fim - inicio).days + 1
+                if dias > self.MAXIMO_DIAS:
+                    self.add_error(
+                        'data_fim',
+                        f'O período tem {dias} dias; o máximo por solicitação é {self.MAXIMO_DIAS}.',
+                    )
+                elif self.funcionario is None or self._validar_contra_o_que_ja_existe(inicio, fim, dias):
+                    cleaned['dias_solicitados'] = dias
+        return cleaned
+
+    def save(self, commit=True):
+        self.instance.dias_solicitados = self.cleaned_data['dias_solicitados']
+        return super().save(commit=commit)
 
 
 class ProporOutraDataForm(forms.Form):

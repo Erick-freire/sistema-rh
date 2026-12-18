@@ -211,7 +211,7 @@ class FeriasPushTests(BasePush):
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(reverse('solicitar_ferias'), {
                 'data_solicitada': (date.today() + timedelta(days=45)).isoformat(),
-                'dias_solicitados': 30,
+                'data_fim': (date.today() + timedelta(days=74)).isoformat(),
             })
 
         self.assertEqual(self._destinatarios(), [self.gestor.username])

@@ -245,6 +245,17 @@ def ferias_confirmadas(solicitacao):
     )
 
 
+def ferias_canceladas(solicitacao):
+    notificar(
+        _user_do_funcionario(solicitacao.funcionario),
+        'Férias canceladas',
+        f'O RH cancelou suas férias de {_periodo(solicitacao.data_solicitada, solicitacao.dias_solicitados)}. '
+        'Os dias continuam disponíveis para você.',
+        reverse('solicitar_ferias'),
+        tag=f'ferias-{solicitacao.id}',
+    )
+
+
 def aviso_ferias_criado(aviso):
     funcionario = aviso.funcionario
     notificar(

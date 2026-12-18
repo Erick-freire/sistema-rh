@@ -255,7 +255,7 @@ def dashboard_view(request):
         documentos_rejeitados = funcionario.documentos.filter(status='rejeitado')
 
         solicitacao_ferias = funcionario.solicitacoes_ferias.order_by('-criado_em').first()
-        tem_ativa = funcionario.solicitacoes_ferias.exclude(status__in=['aprovada', 'adiada']).exists()
+        tem_ativa = funcionario.solicitacoes_ferias.exclude(status__in=['aprovada', 'adiada', 'cancelada']).exists()
         aviso_pendente = funcionario.aviso_ferias_pendente_acao()
 
         hoje = timezone.now().date()
@@ -1378,6 +1378,12 @@ def _resumo_historico_ferias(solicitacao, hoje):
             'solicitacao': solicitacao, 'rotulo': 'Adiada', 'classe': 'adiada',
             'descricao': 'adiada pelo colaborador',
         }
+    if solicitacao.status == 'cancelada':
+        return {
+            'solicitacao': solicitacao, 'rotulo': 'Cancelada', 'classe': 'adiada',
+            'descricao': f'cancelada pelo RH em {timezone.localtime(solicitacao.cancelada_em).strftime("%d/%m/%Y")}'
+            if solicitacao.cancelada_em else 'cancelada pelo RH',
+        }
     if solicitacao.status == 'pendente_rh':
         return {
             'solicitacao': solicitacao, 'rotulo': 'Aguardando RH', 'classe': 'aguardando',
@@ -1397,16 +1403,21 @@ def solicitar_ferias_view(request):
         return render(request, 'funcionarios/sem_perfil.html')
 
     solicitacoes = funcionario.solicitacoes_ferias.all().order_by('-criado_em')
-    solicitacao_ativa = solicitacoes.exclude(status__in=['aprovada', 'adiada']).first()
-    tem_ativa = solicitacao_ativa is not None
+    # Pode haver mais de um pedido em andamento: cada um reserva seus dias do saldo
+    # e o colaborador segue pedindo o que sobrar.
+    solicitacoes_ativas = list(
+        solicitacoes.exclude(status__in=['aprovada', 'adiada', 'cancelada']).order_by('criado_em')
+    )
+    tem_ativa = bool(solicitacoes_ativas)
     aviso_pendente = funcionario.aviso_ferias_pendente_acao()
     hoje_ferias = timezone.now().date()
     historico = [_resumo_historico_ferias(s, hoje_ferias) for s in solicitacoes]
     pode_solicitar = funcionario.pode_solicitar_ferias()
     dias_ate_direito = funcionario.dias_ate_direito_ferias()
+    saldo_disponivel = funcionario.dias_ferias_disponiveis_para_solicitar() if pode_solicitar else 0
 
-    if request.method == 'POST' and not tem_ativa and pode_solicitar:
-        form = SolicitarFeriasForm(request.POST)
+    if request.method == 'POST' and saldo_disponivel > 0:
+        form = SolicitarFeriasForm(request.POST, funcionario=funcionario)
         if form.is_valid():
             solicitacao = form.save(commit=False)
             solicitacao.funcionario = funcionario
@@ -1423,17 +1434,17 @@ def solicitar_ferias_view(request):
                 messages.success(request, 'Solicitação de férias enviada ao seu gestor.')
             return redirect('solicitar_ferias')
     else:
-        form = SolicitarFeriasForm()
+        form = SolicitarFeriasForm(funcionario=funcionario)
 
     return render(request, 'funcionarios/colaborador/ferias.html', {
         'form': form,
         'funcionario': funcionario,
         'solicitacoes': solicitacoes,
         'historico': historico,
-        'solicitacao_ativa': solicitacao_ativa,
+        'solicitacoes_ativas': solicitacoes_ativas,
         'tem_ativa': tem_ativa,
         'aviso_pendente': aviso_pendente,
-        'saldo_dias': funcionario.dias_pendentes_ferias() or 0,
+        'saldo_dias': saldo_disponivel,
         'hoje': hoje_ferias,
         'pode_solicitar': pode_solicitar,
         'dias_ate_direito': dias_ate_direito,
@@ -1649,6 +1660,35 @@ def rh_concluir_ferias_view(request, solicitacao_id):
         solicitacao.save()
         notificacoes.ferias_confirmadas(solicitacao)
         messages.success(request, 'Férias aprovadas e concluídas.')
+
+    return redirect('concluir_ferias')
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def rh_cancelar_ferias_view(request, solicitacao_id):
+    """
+    Cancela férias já confirmadas (imprevisto). A solicitação sai do status
+    'aprovada', então deixa de contar como dias gozados (`_periodo_ferias_atual`)
+    e some do espelho (`ponto.calculos`) sem mexer nesses cálculos. Só vale
+    enquanto as férias não terminaram -- as já gozadas ficam como estão.
+    """
+    solicitacao = get_object_or_404(SolicitacaoFerias, id=solicitacao_id)
+
+    if solicitacao.status != 'aprovada' or solicitacao.data_fim < timezone.now().date():
+        messages.error(request, 'Só é possível cancelar férias confirmadas que ainda não terminaram.')
+        return redirect('concluir_ferias')
+
+    solicitacao.status = 'cancelada'
+    solicitacao.cancelada_por = request.user
+    solicitacao.cancelada_em = timezone.now()
+    # Se as férias nasceram de um aviso de vencimento, o aviso volta a ficar em
+    # aberto: o colaborador ainda precisa agendar.
+    solicitacao.aviso_origem = None
+    solicitacao.save()
+    notificacoes.ferias_canceladas(solicitacao)
+    messages.success(request, f'Férias de {solicitacao.funcionario.nome} canceladas. Os dias continuam disponíveis para o colaborador.')
 
     return redirect('concluir_ferias')
 

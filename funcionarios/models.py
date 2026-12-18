@@ -315,6 +315,21 @@ class Funcionario(models.Model):
         periodo = self._periodo_ferias_atual()
         return periodo['dias_pendentes'] if periodo else None
 
+    def dias_ferias_disponiveis_para_solicitar(self):
+        """
+        Dias que ainda podem entrar numa NOVA solicitação: o saldo do período menos
+        o que já está pedido e em análise (gestor/RH). `dias_pendentes_ferias` só
+        desconta férias confirmadas, então sozinho deixaria pedir os mesmos dias duas
+        vezes enquanto o primeiro pedido espera aprovação.
+        """
+        pendentes = self.dias_pendentes_ferias()
+        if pendentes is None:
+            return 0
+        em_analise = self.solicitacoes_ferias.filter(
+            status__in=SolicitacaoFerias.STATUS_EM_ANALISE,
+        ).aggregate(total=models.Sum('dias_solicitados'))['total'] or 0
+        return max(0, pendentes - em_analise)
+
 
 # Quando `Usuario.funcionarios_que_altera` barra a alteração: a mesma frase no
 # ponto, na folha e na ficha.
@@ -608,7 +623,13 @@ class SolicitacaoFerias(models.Model):
         ('pendente_rh', 'Aguardando RH'),
         ('aprovada', 'Aprovada'),
         ('adiada', 'Adiada pelo colaborador'),
+        # Férias que já estavam confirmadas e o RH/DP cancelou (imprevisto): deixa
+        # de valer -- não conta como dias gozados nem aparece no espelho de ponto.
+        ('cancelada', 'Cancelada'),
     ]
+
+    # Pedidos ainda sem resposta final: seus dias já estão "reservados" do saldo.
+    STATUS_EM_ANALISE = ('pendente_gestor', 'sugestao_gestor', 'pendente_rh')
 
     funcionario = models.ForeignKey(
         Funcionario,
@@ -641,6 +662,11 @@ class SolicitacaoFerias(models.Model):
         related_name='solicitacoes_geradas',
         help_text='Aviso de vencimento (se algum) que originou esta solicitação.'
     )
+    cancelada_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='ferias_canceladas'
+    )
+    cancelada_em = models.DateTimeField(null=True, blank=True)
 
     criado_em = models.DateTimeField(auto_now_add=True)
     atualizado_em = models.DateTimeField(auto_now=True)

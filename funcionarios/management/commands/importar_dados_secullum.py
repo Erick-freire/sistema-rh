@@ -81,6 +81,12 @@ class Command(BaseCommand):
                             ferias_nao_encontradas += 1
                             continue
 
+                        # Férias canceladas pelo RH não voltam a valer numa reimportação.
+                        if SolicitacaoFerias.objects.filter(
+                            funcionario=funcionario, data_solicitada=data_inicio, status='cancelada',
+                        ).exists():
+                            continue
+
                         solicitacao, criada = SolicitacaoFerias.objects.update_or_create(
                             funcionario=funcionario,
                             data_solicitada=data_inicio,
