@@ -1,0 +1,217 @@
+import re
+import unicodedata
+from datetime import date, time
+
+import openpyxl
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+
+from funcionarios.models import Funcionario
+from ponto.models import FuncionarioJornada, Horario, HorarioDia
+from ponto.miniatura_horario import nome_padrao, proximo_numero
+
+# Nome na planilha -> nome no cadastro, quando a planilha traz o nome incompleto.
+APELIDOS = {
+    'IGOR ROCHA DE SA': 'IGOR ROCHA DE SA SILVA',
+}
+
+ABA_PRODUCAO = 'Escala 5x2'
+
+
+def _normaliza(valor):
+    sem_acento = unicodedata.normalize('NFKD', valor or '').encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'\s+', ' ', sem_acento).strip().upper()
+
+
+def _pares(texto):
+    """'07:00-11:00 12:00-16:24' -> ((07:00, 11:00), (12:00, 16:24)); 'DSR' -> ()."""
+    pares = []
+    for trecho in re.findall(r'(\d{1,2}:\d{2})-(\d{1,2}:\d{2})', texto or ''):
+        pares.append(tuple(time(*map(int, hora.split(':'))) for hora in trecho))
+    return tuple(pares)
+
+
+def _hora(valor):
+    """Célula de hora: pode vir como time ou como texto 'HH:MM'."""
+    if isinstance(valor, time):
+        return valor.replace(second=0, microsecond=0)
+    return time(*map(int, str(valor).strip().split(':')[:2]))
+
+
+def _grade(textos_dias):
+    return tuple(_pares(texto) for texto in textos_dias)
+
+
+class Command(BaseCommand):
+    help = (
+        'Importa as escalas 5x2 (fim da 6x1) das planilhas "ESCALA - PRODUÇÃO 5X2" e '
+        '"planilha_horarios_setores": cria os horários que ainda não existem e abre uma nova '
+        'FuncionarioJornada a partir de --data-inicio para cada pessoa. Casa por nome normalizado. '
+        'Não mexe em quem está em 12x36 (salvo --incluir-12x36). Quem aparece nas duas abas fica com '
+        'o horário da aba de Produção; a planilha de setores vale por cima das duas.'
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument('--escala', required=True, help='Planilha com as abas "Escala 5x2" e "Administrativos 5x2".')
+        parser.add_argument('--setores', required=True, help='Planilha de exceções por setor (Setor, Dias, Entrada, ..., Colaboradores).')
+        parser.add_argument('--data-inicio', required=True, help='AAAA-MM-DD: a partir de quando a escala nova vale.')
+        parser.add_argument('--incluir-12x36', action='store_true', help='Também troca quem hoje está em 12x36.')
+        parser.add_argument('--dry-run', action='store_true', help='Só mostra o que faria, não grava nada.')
+
+    # ---------------------------------------------------------------- leitura
+    def _ler_escala(self, caminho):
+        wb = openpyxl.load_workbook(caminho, data_only=True)
+        por_aba = {}
+        for ws in wb:
+            cabecalho = [c.value for c in ws[8]]
+            if 'Segunda' not in cabecalho:
+                raise CommandError(f'Aba "{ws.title}": não achei a coluna "Segunda" na linha 8.')
+            i0 = cabecalho.index('Segunda')
+            pessoas = {}
+            for linha in ws.iter_rows(min_row=9, values_only=True):
+                if linha[0] is None or not linha[1]:
+                    continue
+                pessoas[_normaliza(linha[1])] = _grade(linha[i0:i0 + 7])
+            por_aba[ws.title] = pessoas
+        if ABA_PRODUCAO not in por_aba:
+            raise CommandError(f'Não achei a aba "{ABA_PRODUCAO}".')
+        return por_aba
+
+    def _ler_setores(self, caminho):
+        """Devolve [(grade, [nomes parciais em maiúsculo sem acento])]."""
+        ws = openpyxl.load_workbook(caminho, data_only=True).active
+        regras = []
+        for setor, dias, entrada, intervalo, retorno, saida, colaboradores in ws.iter_rows(min_row=2, values_only=True):
+            if not setor:
+                continue
+            if _normaliza(dias) != 'SEGUNDA A SEXTA':
+                raise CommandError(f'Setor {setor}: só sei ler "Segunda a sexta", veio "{dias}".')
+            dia = ((_hora(entrada), _hora(intervalo)), (_hora(retorno), _hora(saida)))
+            grade = (dia,) * 5 + ((), ())
+            partes = re.split(r',| e ', colaboradores)
+            regras.append((setor, grade, [_normaliza(p) for p in partes if p.strip()]))
+        return regras
+
+    # -------------------------------------------------------------- horários
+    def _horario_para(self, grade, cache):
+        if grade in cache:
+            return cache[grade]
+        for horario in Horario.objects.filter(eh_12x36=False).prefetch_related('dias'):
+            if self._grade_do_horario(horario) == grade:
+                cache[grade] = (horario, False)
+                return cache[grade]
+        horario = Horario.objects.create(
+            numero=proximo_numero(), considerar_feriados=True, separar_normais_noturnas=True,
+        )
+        for dia_semana, pares in enumerate(grade, start=1):
+            campos = {}
+            for n, (entrada, saida) in enumerate(pares, start=1):
+                campos[f'entrada{n}'] = entrada
+                campos[f'saida{n}'] = saida
+            HorarioDia.objects.create(horario=horario, dia_semana=dia_semana, **campos)
+        horario.nome = nome_padrao(horario)
+        horario.save(update_fields=['nome'])
+        cache[grade] = (horario, True)
+        return cache[grade]
+
+    @staticmethod
+    def _grade_do_horario(horario):
+        dias = {d.dia_semana: d for d in horario.dias.all()}
+        grade = []
+        for dia_semana in range(1, 8):
+            d = dias.get(dia_semana)
+            horas = [getattr(d, c) for c in ('entrada1', 'saida1', 'entrada2', 'saida2', 'entrada3', 'saida3')] if d else []
+            horas = [h for h in horas if h]
+            grade.append(tuple((horas[i], horas[i + 1]) for i in range(0, len(horas) - 1, 2)))
+        return tuple(grade)
+
+    # ----------------------------------------------------------------- corpo
+    def handle(self, *args, **opts):
+        try:
+            data_inicio = date.fromisoformat(opts['data_inicio'])
+        except ValueError:
+            raise CommandError('--data-inicio precisa estar no formato AAAA-MM-DD.')
+
+        por_aba = self._ler_escala(opts['escala'])
+        regras_setor = self._ler_setores(opts['setores'])
+
+        # nome -> (grade, origem). A aba de Produção vence nas duplicadas.
+        alvo = {}
+        for titulo, pessoas in por_aba.items():
+            if titulo == ABA_PRODUCAO:
+                continue
+            for nome, grade in pessoas.items():
+                alvo[nome] = (grade, titulo)
+        for nome, grade in por_aba[ABA_PRODUCAO].items():
+            alvo[nome] = (grade, ABA_PRODUCAO)
+
+        cadastro = {}
+        for f in Funcionario.objects.all():
+            cadastro.setdefault(_normaliza(f.nome), []).append(f)
+
+        def achar(nome):
+            return cadastro.get(APELIDOS.get(nome, nome), [])
+
+        # A planilha de setores vale por cima: casa por nome completo ou pelo começo do nome.
+        for setor, grade, nomes in regras_setor:
+            for parcial in nomes:
+                candidatos = [n for n in cadastro if n == parcial or n.startswith(parcial + ' ')]
+                if len(candidatos) != 1:
+                    self.stdout.write(self.style.WARNING(
+                        f'Setores/{setor}: "{parcial}" casou com {len(candidatos)} cadastros -- ignorado.'))
+                    continue
+                alvo[candidatos[0]] = (grade, f'setores/{setor}')
+
+        cache = {}
+        sem_cadastro, ja_estava, em_12x36, mudancas = [], [], [], []
+        inativos, com_jornada_futura = [], []
+        ambiguos = []
+        with transaction.atomic():
+            for nome, (grade, origem) in sorted(alvo.items()):
+                funcionarios = achar(nome)
+                if not funcionarios:
+                    sem_cadastro.append(f'{nome} ({origem})')
+                    continue
+                if len(funcionarios) > 1:
+                    ambiguos.append(nome)
+                    continue
+                funcionario = funcionarios[0]
+                if funcionario.status == 'inativo':
+                    inativos.append(funcionario.nome)
+                    continue
+                if funcionario.jornadas.filter(data_inicio__gt=data_inicio).exists():
+                    com_jornada_futura.append(funcionario.nome)
+                atual = funcionario.jornadas.filter(data_inicio__lte=data_inicio).order_by('-data_inicio').first()
+                if atual and atual.horario.eh_12x36 and not opts['incluir_12x36']:
+                    em_12x36.append(funcionario.nome)
+                    continue
+                horario, criado = self._horario_para(grade, cache)
+                if atual and atual.horario_id == horario.id:
+                    ja_estava.append(funcionario.nome)
+                    continue
+                FuncionarioJornada.objects.update_or_create(
+                    funcionario=funcionario, data_inicio=data_inicio, defaults={'horario': horario},
+                )
+                mudancas.append((funcionario, atual.horario if atual else None, horario, origem))
+
+            self.stdout.write(f'\nHorários novos criados: {[h.numero for h, novo in cache.values() if novo]}')
+            for funcionario, antes, depois, origem in mudancas:
+                self.stdout.write(f'  {funcionario.matricula} {funcionario.nome[:38]:38} {antes.numero if antes else "-":>5} -> {depois.numero} ({origem})')
+            self.stdout.write(self.style.SUCCESS(f'\nJornadas gravadas a partir de {data_inicio}: {len(mudancas)}'))
+            if ja_estava:
+                self.stdout.write(f'Já estavam nesse horário: {len(ja_estava)}')
+            if em_12x36:
+                self.stdout.write(self.style.WARNING(f'Mantidos em 12x36 (não alterados): {em_12x36}'))
+            if sem_cadastro:
+                self.stdout.write(self.style.WARNING(f'Sem cadastro, ficaram de fora: {sem_cadastro}'))
+            if inativos:
+                self.stdout.write(self.style.WARNING(f'Inativos, ficaram de fora: {inativos}'))
+            if com_jornada_futura:
+                self.stdout.write(self.style.WARNING(
+                    f'Já têm jornada marcada para depois de {data_inicio} (a nova fica por baixo dela, confira): {com_jornada_futura}'))
+            if ambiguos:
+                self.stdout.write(self.style.WARNING(f'Nome repetido no cadastro, ficaram de fora: {ambiguos}'))
+
+            if opts['dry_run']:
+                transaction.set_rollback(True)
+                self.stdout.write(self.style.WARNING('--dry-run: nada foi gravado.'))
