@@ -13,9 +13,19 @@ from ponto.miniatura_horario import nome_padrao, proximo_numero
 # Nome na planilha -> nome no cadastro, quando a planilha traz o nome incompleto.
 APELIDOS = {
     'IGOR ROCHA DE SA': 'IGOR ROCHA DE SA SILVA',
+    'FLAVIO RENAN MONTEIRO DA SILVA': 'FLAVIO RENAM MONTEIRO DA SILVA',
+    'MATHEUS VIEIRA DA SILVA': 'MATEUS VIEIRA DA SILVA',
 }
 
 ABA_PRODUCAO = 'Escala 5x2'
+
+
+class _PorPessoa(dict):
+    """Dicionário nome -> escala em que o apelido e o nome completo são a mesma chave,
+    para a última planilha lida valer por cima (e não a ordem alfabética)."""
+
+    def __setitem__(self, nome, valor):
+        super().__setitem__(APELIDOS.get(nome, nome), valor)
 
 
 def _normaliza(valor):
@@ -58,8 +68,16 @@ class Command(BaseCommand):
             '--qualidade',
             help='Planilha "QUALIDADE - HORARIOS" (Qualidade e P&D). Vale por cima das outras duas.',
         )
+        parser.add_argument(
+            '--turmas',
+            help='Planilha "Escala_Horarios_Carregamento_HoraNoturna" (ADM e Turmas 1 a 6). Vale por cima de todas as outras.',
+        )
         parser.add_argument('--data-inicio', required=True, help='AAAA-MM-DD: a partir de quando a escala nova vale.')
         parser.add_argument('--incluir-12x36', action='store_true', help='Também troca quem hoje está em 12x36.')
+        parser.add_argument(
+            '--incluir-12x36-de', nargs='+', default=[], metavar='NOME',
+            help='Nomes (completos) de quem está em 12x36 e deve trocar mesmo assim, sem liberar o resto.',
+        )
         parser.add_argument('--dry-run', action='store_true', help='Só mostra o que faria, não grava nada.')
 
     # ---------------------------------------------------------------- leitura
@@ -117,6 +135,47 @@ class Command(BaseCommand):
             regras.append((tipo, grade, lista))
         return regras
 
+    def _ler_turmas(self, caminho):
+        """
+        Quadro de turmas: a lista de colaboradores (colunas A/B, com a turma) e uma
+        tabela de horário por turma ("Turma N" ou "ADM" acima de "1ª Entrada ...", seis
+        linhas seg..sáb). Domingo não aparece em nenhuma tabela: folga. Dia sem 1ª
+        saída/2ª entrada é um turno só (1ª entrada até a 2ª saída).
+        Devolve ({rótulo: grade}, [(nome normalizado, rótulo)]).
+        """
+        ws = openpyxl.load_workbook(caminho, data_only=True).active
+        dias = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SAB']
+        grades = {}
+        for linha in ws.iter_rows():
+            for celula in linha:
+                valor = celula.value
+                if not (isinstance(valor, str) and re.fullmatch(r'(Turma \d+|ADM)', valor.strip())):
+                    continue
+                vizinha = ws.cell(row=celula.row, column=celula.column + 1).value
+                if not (isinstance(vizinha, str) and 'ENTRADA' in _normaliza(vizinha)):
+                    continue
+                grade = []
+                for deslocamento, dia in enumerate(dias, start=1):
+                    rotulo = ws.cell(row=celula.row + deslocamento, column=celula.column).value
+                    if _normaliza(str(rotulo))[:3] != dia:
+                        raise CommandError(f'Turmas: {valor} linha {celula.row + deslocamento}: esperava "{dia}", veio "{rotulo}".')
+                    e1, s1, e2, s2 = (ws.cell(row=celula.row + deslocamento, column=celula.column + c).value for c in range(1, 5))
+                    if e1 is None or _normaliza(str(e1)) == 'FOLGA':
+                        grade.append(())
+                    elif s1 is None and e2 is None:
+                        grade.append(((_hora(e1), _hora(s2)),))
+                    else:
+                        grade.append(((_hora(e1), _hora(s1)), (_hora(e2), _hora(s2))))
+                grades[valor.strip()] = tuple(grade) + ((),)
+        pessoas = []
+        for nome, rotulo in ws.iter_rows(min_row=3, max_col=2, values_only=True):
+            if nome and isinstance(rotulo, str) and re.fullmatch(r'(Turma \d+|ADM)', rotulo.strip()):
+                pessoas.append((_normaliza(nome), rotulo.strip()))
+        faltando = {r for _, r in pessoas} - set(grades)
+        if faltando:
+            raise CommandError(f'Turmas sem tabela de horário na planilha: {sorted(faltando)}')
+        return grades, pessoas
+
     # -------------------------------------------------------------- horários
     def _horario_para(self, grade, cache):
         if grade in cache:
@@ -161,7 +220,7 @@ class Command(BaseCommand):
         regras_setor = self._ler_setores(opts['setores'])
 
         # nome -> (grade, origem). A aba de Produção vence nas duplicadas.
-        alvo = {}
+        alvo = _PorPessoa()
         for titulo, pessoas in por_aba.items():
             if titulo == ABA_PRODUCAO:
                 continue
@@ -175,7 +234,7 @@ class Command(BaseCommand):
             cadastro.setdefault(_normaliza(f.nome), []).append(f)
 
         def achar(nome):
-            return cadastro.get(APELIDOS.get(nome, nome), [])
+            return cadastro.get(nome, [])
 
         # A planilha de setores vale por cima: casa por nome completo ou pelo começo do nome.
         for setor, grade, nomes in regras_setor:
@@ -194,6 +253,13 @@ class Command(BaseCommand):
                         self.stdout.write(self.style.WARNING(f'Qualidade: "{nome}" não tem cadastro -- ignorado.'))
                         continue
                     alvo[nome] = (grade, 'qualidade')
+
+        if opts['turmas']:
+            grades, pessoas = self._ler_turmas(opts['turmas'])
+            for nome, rotulo in pessoas:
+                alvo[nome] = (grades[rotulo], f'turmas/{rotulo}')
+
+        liberados_12x36 = {_normaliza(n) for n in opts['incluir_12x36_de']}
 
         cache = {}
         sem_cadastro, ja_estava, em_12x36, mudancas = [], [], [], []
@@ -215,7 +281,7 @@ class Command(BaseCommand):
                 if funcionario.jornadas.filter(data_inicio__gt=data_inicio).exists():
                     com_jornada_futura.append(funcionario.nome)
                 atual = funcionario.jornadas.filter(data_inicio__lte=data_inicio).order_by('-data_inicio').first()
-                if atual and atual.horario.eh_12x36 and not opts['incluir_12x36']:
+                if atual and atual.horario.eh_12x36 and not opts['incluir_12x36'] and nome not in liberados_12x36:
                     em_12x36.append(funcionario.nome)
                     continue
                 horario, criado = self._horario_para(grade, cache)
