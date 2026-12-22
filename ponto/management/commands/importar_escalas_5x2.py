@@ -54,6 +54,10 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--escala', required=True, help='Planilha com as abas "Escala 5x2" e "Administrativos 5x2".')
         parser.add_argument('--setores', required=True, help='Planilha de exceções por setor (Setor, Dias, Entrada, ..., Colaboradores).')
+        parser.add_argument(
+            '--qualidade',
+            help='Planilha "QUALIDADE - HORARIOS" (Qualidade e P&D). Vale por cima das outras duas.',
+        )
         parser.add_argument('--data-inicio', required=True, help='AAAA-MM-DD: a partir de quando a escala nova vale.')
         parser.add_argument('--incluir-12x36', action='store_true', help='Também troca quem hoje está em 12x36.')
         parser.add_argument('--dry-run', action='store_true', help='Só mostra o que faria, não grava nada.')
@@ -90,6 +94,27 @@ class Command(BaseCommand):
             grade = (dia,) * 5 + ((), ())
             partes = re.split(r',| e ', colaboradores)
             regras.append((setor, grade, [_normaliza(p) for p in partes if p.strip()]))
+        return regras
+
+    def _ler_qualidade(self, caminho):
+        """Devolve [(rótulo, grade, [nomes completos normalizados])] da planilha da Qualidade."""
+        ws = openpyxl.load_workbook(caminho, data_only=True).active
+        regras = []
+        for linha in ws.iter_rows(min_row=5, values_only=True):
+            dias, entrada, almoco, saida, sab_entrada, sab_saida, _lanche, nomes = linha[:8]
+            if not dias or not nomes:
+                continue
+            ini_almoco, fim_almoco = (_hora(h) for h in re.findall(r'\d{1,2}:\d{2}', almoco or ''))
+            dia = ((_hora(entrada), ini_almoco), (fim_almoco, _hora(saida)))
+            tipo = _normaliza(dias)
+            if tipo == 'SEGUNDA A SEXTA':
+                grade = (dia,) * 5 + ((), ())
+            elif tipo == 'TERCA A SEXTA + SABADO' and sab_entrada and sab_saida:
+                grade = ((),) + (dia,) * 4 + (((_hora(sab_entrada), _hora(sab_saida)),), ())
+            else:
+                raise CommandError(f'Qualidade: não sei ler os dias "{dias}".')
+            lista = [_normaliza(n) for n in nomes.split(',') if n.strip()]
+            regras.append((tipo, grade, lista))
         return regras
 
     # -------------------------------------------------------------- horários
@@ -161,6 +186,14 @@ class Command(BaseCommand):
                         f'Setores/{setor}: "{parcial}" casou com {len(candidatos)} cadastros -- ignorado.'))
                     continue
                 alvo[candidatos[0]] = (grade, f'setores/{setor}')
+
+        if opts['qualidade']:
+            for tipo, grade, nomes in self._ler_qualidade(opts['qualidade']):
+                for nome in nomes:
+                    if nome not in cadastro:
+                        self.stdout.write(self.style.WARNING(f'Qualidade: "{nome}" não tem cadastro -- ignorado.'))
+                        continue
+                    alvo[nome] = (grade, 'qualidade')
 
         cache = {}
         sem_cadastro, ja_estava, em_12x36, mudancas = [], [], [], []
