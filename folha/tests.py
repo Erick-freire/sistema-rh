@@ -240,6 +240,17 @@ class ServicesTests(BaseFolhaTestCase):
 
         self.assertEqual(linha.atestados_dias, 2)
 
+    def test_atestado_de_comparecimento_nao_entra_na_coluna_atestados(self):
+        # Só o atestado do dia inteiro conta; o de comparecimento (horas abonadas) fica de fora.
+        Atestado.objects.create(funcionario=self.ana, data_inicio=date(2026, 8, 4), data_fim=date(2026, 8, 4))
+        Atestado.objects.create(
+            funcionario=self.ana, data_inicio=date(2026, 8, 5), data_fim=date(2026, 8, 5), minutos_abonados=120,
+        )
+
+        linha = self._abrir_calculado().linhas.get()
+
+        self.assertEqual(linha.atestados_dias, 1)
+
     def test_quem_nao_usa_vale_transporte_nao_herda_o_desconto(self):
         julho = Fechamento.objects.create(competencia=JULHO, status='fechado')
         LinhaFechamento.objects.create(fechamento=julho, funcionario=self.ana, nome='Ana Souza', vt_seis_porcento=True)

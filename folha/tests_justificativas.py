@@ -15,7 +15,7 @@ from ponto.models import FuncionarioJornada
 
 from . import services
 from .models import Fechamento, Justificativa, PeriodoJustificado
-from .tests import AGOSTO, BaseFolhaTestCase, _horario_util
+from .tests import AGOSTO, BaseFolhaTestCase, _bater, _horario_util
 
 
 def _justificativa(nome='Férias coletivas', *periodos):
@@ -77,6 +77,28 @@ class JustificativaNoCalculoTests(BaseFolhaTestCase):
             ('Férias coletivas', True), ('Curso NR-35', True), ('Afastamento INSS', True),
         ):
             self.assertEqual(Justificativa(nome=nome).abona, abona, nome)
+
+    def test_justificativa_com_meio_periodo_trabalhado_nao_gera_extra(self):
+        # Quem trabalhou 4h num dia justificado fica com as 4h trabalhadas e o resto abonado: sem extra nem falta.
+        _justificativa('Curso NR-35', (self.ana, date(2026, 8, 11), date(2026, 8, 11)))
+        _bater(self.ana, self.equipamento, date(2026, 8, 11), '08:00', '12:00')
+
+        resultado = calcular_periodo(self.ana, date(2026, 8, 11), date(2026, 8, 11))
+
+        dia = resultado['dias'][0]
+        self.assertEqual(dia['segundos_trabalhados'], 4 * 3600)
+        self.assertEqual(dia['saldo_segundos'], 0)
+        self.assertEqual(dia['segundos_normais'], 4 * 3600)
+        self.assertEqual(resultado['totais']['extra_50_segundos'], 0)
+        self.assertEqual(resultado['totais']['falta_segundos'], 0)
+
+    def test_suspensao_com_horas_trabalhadas_continua_com_a_jornada(self):
+        _justificativa('Suspensão disciplinar', (self.ana, date(2026, 8, 11), date(2026, 8, 11)))
+        _bater(self.ana, self.equipamento, date(2026, 8, 11), '08:00', '12:00')
+
+        dia = calcular_periodo(self.ana, date(2026, 8, 11), date(2026, 8, 11))['dias'][0]
+
+        self.assertEqual(dia['saldo_segundos'], -4 * 3600)
 
     def test_espelho_mostra_o_nome(self):
         _justificativa('Greve dos ônibus', (self.ana, date(2026, 8, 10), date(2026, 8, 10)))

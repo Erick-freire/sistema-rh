@@ -87,11 +87,21 @@ def _dias_ferias_aprovadas(funcionario):
 
 
 def _dias_atestado(funcionario):
-    dias = set()
+    """
+    {dia: segundos abonados ou None}. None = atestado do dia inteiro; um número =
+    atestado de comparecimento (`Atestado.minutos_abonados`), em que só essas horas
+    saem da jornada do dia. O dia inteiro vale mais que o parcial; parciais do
+    mesmo dia somam.
+    """
+    dias = {}
     for atestado in funcionario.atestados.all():
+        abonados = atestado.minutos_abonados * 60 if atestado.minutos_abonados else None
         data = atestado.data_inicio
         while data <= atestado.data_fim:
-            dias.add(data)
+            if data not in dias:
+                dias[data] = abonados
+            elif dias[data] is not None:  # já tem parcial: o dia inteiro vence, parcial soma
+                dias[data] = None if abonados is None else dias[data] + abonados
             data += timedelta(days=1)
     return dias
 
@@ -280,7 +290,11 @@ def _info_dos_dias(
         jornada = FuncionarioJornada.vigente_em(funcionario, dia)
         em_ferias = dia in dias_ferias
         justificativa = None if em_ferias else dias_justificados.get(dia)
-        em_atestado = not em_ferias and justificativa is None and dia in dias_atestado
+        atestado_vale = not em_ferias and justificativa is None and dia in dias_atestado
+        # Dia inteiro abonado: sem jornada esperada. Comparecimento (parcial): a jornada
+        # fica e só essas horas saem do esperado (`abono_parcial_segundos`).
+        em_atestado = atestado_vale and dias_atestado[dia] is None
+        abono_parcial = dias_atestado[dia] if atestado_vale and dias_atestado[dia] is not None else 0
 
         horario_dia, em_12x36 = None, False
         em_feriado = False
@@ -302,6 +316,7 @@ def _info_dos_dias(
             'em_12x36': em_12x36,
             'em_ferias': em_ferias,
             'em_atestado': em_atestado,
+            'abono_parcial_segundos': abono_parcial,
             'em_feriado': em_feriado,
             'justificativa': justificativa,
         }
@@ -490,7 +505,9 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
 
         horario_dia = dados['horario_dia']
         em_12x36 = dados['em_12x36']
-        segundos_esperados = _segundos_esperados(horario_dia)
+        abono_parcial = dados['abono_parcial_segundos']
+        # Atestado de comparecimento: as horas abonadas saem do esperado (nunca abaixo de zero).
+        segundos_esperados = max(0, _segundos_esperados(horario_dia) - abono_parcial)
         entrada_esperada = _primeira_entrada(horario_dia) if horario_dia else None
         saida_esperada = _ultima_saida(horario_dia) if horario_dia else None
         saldo_segundos = segundos_trabalhados - segundos_esperados
@@ -500,6 +517,13 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
         # Sem horário previsto (folga, feriado, férias, atestado) não há horário
         # pra variar: todo minuto trabalhado conta como extra.
         if segundos_esperados and abs(saldo_segundos) <= TOLERANCIA_DIARIA_SEGUNDOS:
+            saldo_segundos = 0
+        # Dia de atestado: o dia todo está abonado (esperado zero), então quem
+        # trabalhou só meio período não gera extra nem falta -- o que bateu é só
+        # o que trabalhou, e o resto do dia o atestado cobre. Sem saldo nenhum.
+        # Justificativa que abona (curso, etc.): idem -- fica o que trabalhou, o resto é abonado.
+        dia_abonado = em_atestado or (justificativa is not None and justificativa.abona)
+        if dia_abonado:
             saldo_segundos = 0
         taxa_extra = _taxa_extra_do_dia(dia_atual, em_12x36)
 
@@ -513,6 +537,8 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
             'folga': horario_dia is None or horario_dia.folga,
             'ferias': em_ferias,
             'atestado': em_atestado,
+            # Atestado de comparecimento: horas abonadas do dia (já fora do esperado); 0 se não há.
+            'abono_parcial_segundos': abono_parcial,
             'feriado': dados['em_feriado'],
             'justificativa': justificativa,
             'marcacoes': marcacoes,
@@ -525,7 +551,8 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
             'saldo_segundos': saldo_segundos,
             # "Normais" (igual ao espelho do Secullum) nunca passa do esperado
             # do dia -- o que passar disso é que conta como extra, em separado.
-            'segundos_normais': min(segundos_trabalhados, segundos_esperados),
+            # No atestado o que foi trabalhado é todo "normal" (não há esperado para passar).
+            'segundos_normais': segundos_trabalhados if dia_abonado else min(segundos_trabalhados, segundos_esperados),
             # Todo o trabalho entre 22:00 e 05:00, normal ou extra, no relógio.
             'segundos_noturnos': noturnos_trabalhados,
             'segundos_falta_dia': max(0, -saldo_segundos),

@@ -44,7 +44,9 @@ def _minutos(segundos):
 
 def _dias_de_atestado(funcionario, inicio, fim):
     dias = set()
-    for atestado in funcionario.atestados.filter(data_inicio__lte=fim, data_fim__gte=inicio):
+    # Só o atestado do dia inteiro: o de comparecimento (horas abonadas) não entra na coluna.
+    atestados = funcionario.atestados.filter(data_inicio__lte=fim, data_fim__gte=inicio, minutos_abonados__isnull=True)
+    for atestado in atestados:
         dia = max(atestado.data_inicio, inicio)
         while dia <= min(atestado.data_fim, fim):
             dias.add(dia)

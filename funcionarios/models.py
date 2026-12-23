@@ -205,6 +205,7 @@ class Funcionario(models.Model):
     def tipos_documentos_opcionais(self):
         return [
             tipo for tipo in TipoDocumento.objects.filter(obrigatorio=False, eh_contrato=False)
+            .exclude(nome=TipoDocumento.NOME_ATESTADO)
             if tipo.aplica_a(self)
         ]
 
@@ -529,6 +530,9 @@ class TipoDocumento(models.Model):
         default='sempre',
         help_text='Define quando este documento é exigido, além do campo "obrigatório" estar marcado.'
     )
+    # O atestado médico não é enviado em Meus Documentos: vai pelo Meu Perfil, com a data do dia a que se refere.
+    NOME_ATESTADO = 'Atestado Médico'
+
     permite_varios = models.BooleanField(
         default=False,
         help_text='Marque para tipos que podem ser enviados mais de uma vez pelo mesmo funcionário '
@@ -583,6 +587,8 @@ class Documento(models.Model):
         related_name='documentos_analisados'
     )
     analisado_em = models.DateTimeField(null=True, blank=True)
+    # Atestado: o dia a que ele se refere (informado por quem envia). Vazio nos demais documentos.
+    data_referencia = models.DateField(null=True, blank=True)
 
     def __str__(self):
         return f'{self.tipo_documento} - {self.funcionario}'
@@ -592,7 +598,7 @@ class Documento(models.Model):
         return os.path.basename(self.arquivo.name)
 
     @classmethod
-    def substituir_ou_criar(cls, funcionario, tipo_documento, arquivo, enviado_por):
+    def substituir_ou_criar(cls, funcionario, tipo_documento, arquivo, enviado_por, data_referencia=None):
         documento = None
         if not tipo_documento.permite_varios:
             documento = cls.objects.filter(funcionario=funcionario, tipo_documento=tipo_documento).first()
@@ -602,12 +608,14 @@ class Documento(models.Model):
                 tipo_documento=tipo_documento,
                 arquivo=arquivo,
                 enviado_por=enviado_por,
+                data_referencia=data_referencia,
             )
 
         documento.arquivo.delete(save=False)
         documento.arquivo = arquivo
         documento.enviado_por = enviado_por
         documento.data_upload = timezone.now()
+        documento.data_referencia = data_referencia
         documento.status = 'pendente'
         documento.motivo_rejeicao = ''
         documento.analisado_por = None
@@ -689,6 +697,13 @@ class Atestado(models.Model):
     data_inicio = models.DateField()
     data_fim = models.DateField()
     motivo = models.CharField(max_length=200, blank=True, help_text='CID ou motivo, se informado no atestado.')
+    # Atestado de comparecimento: só essas horas do dia ficam abonadas (o esperado do
+    # dia cai nesse tanto e o resto da jornada segue valendo). Em branco = o dia
+    # inteiro abonado. Só vale para um dia (data_inicio == data_fim).
+    minutos_abonados = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        help_text='Atestado de comparecimento: minutos do dia abonados. Em branco, o dia inteiro.',
+    )
     criado_em = models.DateTimeField(auto_now_add=True)
     # O RH e o gestor da equipe lançam (é o abono: o dia não vira falta nem tira a assiduidade).
     lancado_por = models.ForeignKey(
@@ -700,6 +715,14 @@ class Atestado(models.Model):
 
     def __str__(self):
         return f'{self.funcionario.nome} ({self.data_inicio:%d/%m/%Y} a {self.data_fim:%d/%m/%Y})'
+
+    @property
+    def horas_abonadas_texto(self):
+        """'02:00' (vazio quando o atestado abona o dia inteiro)."""
+        if not self.minutos_abonados:
+            return ''
+        return f'{self.minutos_abonados // 60:02d}:{self.minutos_abonados % 60:02d}'
+
 
 class AvisoFerias(models.Model):
     funcionario = models.ForeignKey(

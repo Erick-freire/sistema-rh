@@ -314,7 +314,7 @@
                         <span style="color: var(--color-text-muted);">{% icon 'file' %}</span>
                         <div class="item-card__corpo">
                             <div class="item-card__titulo">{{ documento.tipo_documento }}</div>
-                            <div class="item-card__subtitulo">{{ documento.nome_arquivo }} · {{ documento.data_upload|date:"d/m/Y" }}</div>
+                            <div class="item-card__subtitulo">{{ documento.nome_arquivo }} · {{ documento.data_upload|date:"d/m/Y" }}{% if documento.data_referencia %} · referente a {{ documento.data_referencia|date:"d/m/Y" }}{% endif %}</div>
                         </div>
                         <span class="badge-status badge-status--{{ documento.status }}">{{ documento.get_status_display }}</span>
                         <span class="acoes-tabela">

@@ -147,6 +147,51 @@ Meu Perfil
             </div>
             </form>
 
+            <div class="card" id="atestados">
+                <div class="card__title" style="margin-bottom: 8px;">Atestados</div>
+                {% if atestados_enviados %}
+                <ul style="font-size: 0.88rem; padding-left: 0; list-style: none; margin-bottom: 14px; display: grid; gap: 8px;">
+                    {% for atestado in atestados_enviados %}
+                    <li>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px;">
+                            <span>
+                                {% if atestado.data_referencia %}{{ atestado.data_referencia|date:"d/m/Y" }}{% else %}Enviado em {{ atestado.data_upload|date:"d/m/Y" }}{% endif %}
+                                <span style="color: var(--color-text-muted);">· {{ atestado.nome_arquivo }}</span>
+                            </span>
+                            <span class="badge-status badge-status--{{ atestado.status }}">{{ atestado.get_status_display }}</span>
+                        </div>
+                        {% if atestado.status == 'rejeitado' and atestado.motivo_rejeicao %}
+                        <div style="font-size: 0.85rem; color: var(--color-error);">{{ atestado.motivo_rejeicao }}</div>
+                        {% endif %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p style="color: var(--color-text-muted); font-size: 0.88rem; margin-bottom: 14px;">Nenhum atestado enviado.</p>
+                {% endif %}
+
+                <button type="button" class="btn-outline btn-sm" data-toggle-alvo="form-enviar-atestado" data-texto-alternativo="Cancelar">Enviar atestado</button>
+                <div id="form-enviar-atestado" style="display: none; margin-top: 14px;">
+                    <form method="post" enctype="multipart/form-data" action="{% url 'enviar_atestado' %}">
+                        {% csrf_token %}
+                        <div class="form-grid">
+                            <div>
+                                <label for="{{ atestado_form.data_referencia.id_for_label }}">Dia a que o atestado se refere</label>
+                                {{ atestado_form.data_referencia }}
+                            </div>
+                            <div>
+                                <label for="{{ atestado_form.arquivo.id_for_label }}">Arquivo (PDF, JPG ou PNG até 10 MB)</label>
+                                {{ atestado_form.arquivo }}
+                            </div>
+                        </div>
+                        <button type="submit" class="btn-primario btn-sm" style="margin-top: 10px;">Enviar atestado</button>
+                    </form>
+                    <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">
+                        Informe o dia da ausência. O RH confere o arquivo e lança o abono no ponto.
+                    </p>
+                </div>
+            </div>
+
             <div class="card" style="display: flex; align-items: center; justify-content: space-between; gap: 16px;">
                 <div>
                     <div class="card__title">Senha</div>

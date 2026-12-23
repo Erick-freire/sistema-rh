@@ -39,7 +39,7 @@ from .pwa_views import desvincular_push_da_sessao
 from .forms import (
     MeuPerfilForm, FotoPerfilForm, EnviarDocumentoForm, FuncionarioForm, PreCadastroFuncionarioForm,
     DadosCadastraisForm, SolicitarFeriasForm, ProporOutraDataForm, SugerirAlteracaoForm, AvisoFeriasForm,
-    RejeitarDocumentoForm, AtestadoForm, TermoComodatoForm, ItemComodatoFormSet, SetorForm,
+    RejeitarDocumentoForm, AtestadoForm, EnviarAtestadoForm, TermoComodatoForm, ItemComodatoFormSet, SetorForm,
 )
 from .utils import formatar_cpf, formatar_moeda, salario_por_extenso, data_por_extenso, data_curta_por_extenso
 
@@ -546,12 +546,51 @@ def meu_perfil_view(request):
     )
 
     return render(request, 'funcionarios/meu_perfil.html', {
+        'atestados_enviados': _atestados_enviados(funcionario),
+        'atestado_form': EnviarAtestadoForm(auto_id='envio_atestado_%s'),
         'form': form,
         'foto_form': FotoPerfilForm(instance=funcionario),
         'funcionario': funcionario,
         'tipos_documentos_filho': tipos_documentos_filho,
         'tipos_documentos_filho_enviados': tipos_documentos_filho_enviados,
     })
+
+
+def _atestados_enviados(funcionario):
+    """Os atestados que o colaborador enviou (mais recentes primeiro), com a situação da análise do RH."""
+    return funcionario.documentos.filter(tipo_documento__nome=TipoDocumento.NOME_ATESTADO).order_by('-data_upload')[:10]
+
+
+@login_required
+@require_POST
+def enviar_atestado_view(request):
+    """
+    Envio do atestado pelo Meu Perfil: o arquivo e o dia a que ele se refere. Fica
+    pendente para o RH conferir; o abono no ponto continua sendo lançado pelo RH
+    ou pelo gestor (`lancar_atestado`).
+    """
+    try:
+        funcionario = request.user.usuario.funcionario
+    except Usuario.DoesNotExist:
+        return render(request, 'funcionarios/sem_perfil.html')
+
+    form = EnviarAtestadoForm(request.POST, request.FILES)
+    if form.is_valid():
+        tipo, _ = TipoDocumento.objects.get_or_create(
+            nome=TipoDocumento.NOME_ATESTADO, defaults={'permite_varios': True},
+        )
+        Documento.substituir_ou_criar(
+            funcionario=funcionario,
+            tipo_documento=tipo,
+            arquivo=form.cleaned_data['arquivo'],
+            enviado_por=request.user,
+            data_referencia=form.cleaned_data['data_referencia'],
+        )
+        messages.success(request, 'Atestado enviado. O RH vai conferir.')
+    else:
+        erros = ' '.join(erro for lista in form.errors.values() for erro in lista)
+        messages.error(request, f'Não foi possível enviar o atestado. {erros}')
+    return redirect(reverse('meu_perfil') + '#atestados')
 
 
 @login_required
@@ -645,7 +684,11 @@ def meus_documentos_view(request):
     except Usuario.DoesNotExist:
         return render(request, 'funcionarios/sem_perfil.html')
 
-    documentos = funcionario.documentos.exclude(tipo_documento__eh_contrato=True).order_by('-data_upload')
+    # O atestado fica no Meu Perfil.
+    documentos = (
+        funcionario.documentos.exclude(tipo_documento__eh_contrato=True)
+        .exclude(tipo_documento__nome=TipoDocumento.NOME_ATESTADO).order_by('-data_upload')
+    )
     contrato_documento = funcionario.documentos.filter(tipo_documento__eh_contrato=True).first()
     comodatos = funcionario.comodatos.exclude(status='aguardando_contrato').order_by('-gerado_em')
     # Só aparece para o colaborador depois que o PDF foi gerado.
@@ -988,11 +1031,19 @@ def lancar_atestado_view(request, funcionario_id):
             atestado.funcionario = funcionario
             atestado.lancado_por = request.user
             atestado.save()
-            messages.success(
-                request,
-                f'Atestado de {funcionario.nome} lançado: {atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}. '
-                'Esses dias não contam como falta nem tiram a assiduidade.',
-            )
+            if atestado.minutos_abonados:
+                messages.success(
+                    request,
+                    f'Atestado de comparecimento de {funcionario.nome} lançado em {atestado.data_inicio:%d/%m/%Y}: '
+                    f'{atestado.minutos_abonados // 60:02d}:{atestado.minutos_abonados % 60:02d} abonadas. '
+                    'O resto da jornada do dia continua valendo.',
+                )
+            else:
+                messages.success(
+                    request,
+                    f'Atestado de {funcionario.nome} lançado: {atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}. '
+                    'Esses dias não contam como falta nem tiram a assiduidade.',
+                )
         else:
             erros = ' '.join(erro for lista in form.errors.values() for erro in lista)
             messages.error(request, f'Não foi possível lançar o atestado. {erros}')

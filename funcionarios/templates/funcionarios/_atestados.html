@@ -10,7 +10,7 @@ Espelho e cálculo.
     <ul style="font-size: 0.88rem; padding-left: 18px; margin-bottom: 14px;">
         {% for atestado in atestados %}
         <li>
-            {{ atestado.data_inicio|date:"d/m/Y" }} a {{ atestado.data_fim|date:"d/m/Y" }} — Atestado{% if atestado.motivo %} ({{ atestado.motivo }}){% endif %}
+            {{ atestado.data_inicio|date:"d/m/Y" }} a {{ atestado.data_fim|date:"d/m/Y" }} — Atestado{% if atestado.minutos_abonados %} de comparecimento ({{ atestado.horas_abonadas_texto }} abonadas){% endif %}{% if atestado.motivo %} ({{ atestado.motivo }}){% endif %}
             {% if atestado.lancado_por %}<span style="color: var(--color-text-muted);">· lançado por {{ atestado.lancado_por.usuario.funcionario.nome|default:atestado.lancado_por.username }}</span>{% endif %}
         </li>
         {% endfor %}
@@ -34,11 +34,18 @@ Espelho e cálculo.
                 <label for="{{ atestado_form.data_fim.id_for_label }}">Até</label>
                 {{ atestado_form.data_fim }}
             </div>
+            <div>
+                <label for="{{ atestado_form.horas_abonadas.id_for_label }}">Horas abonadas (comparecimento)</label>
+                {{ atestado_form.horas_abonadas }}
+            </div>
         </div>
         <button type="submit" class="btn-outline btn-sm" style="margin-top: 10px;">Salvar atestado</button>
     </form>
     <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">
-        Para um dia só, use a mesma data em De e Até. Nesses dias o espelho mostra "Atestado", não desconta horas, não
+        Atestado de comparecimento (ausência de poucas horas no dia): informe as horas abonadas, por exemplo 02:00, com a
+        mesma data em De e Até. Só essas horas saem da jornada do dia; o resto continua valendo, com falta ou extra
+        normalmente. Em branco, o dia inteiro fica abonado.
+        Para um dia só, use a mesma data em De e Até. Nos dias inteiros o espelho mostra "Atestado", não desconta horas, não
         conta falta e não tira a assiduidade. Curso, férias, afastamento e outras justificativas são lançados em
         Fechamento de folha &gt; Justificativas.
         Se a folha do mês já foi calculada, recalcule o ponto da pessoa no fechamento.

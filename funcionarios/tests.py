@@ -1020,6 +1020,95 @@ class AtestadoFormTests(TestCase):
 
         self.assertTrue(form.is_valid())
 
+    def test_horas_abonadas_viram_minutos_no_atestado(self):
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': '02:30'})
+
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save(commit=False).minutos_abonados, 150)
+
+    def test_sem_horas_abonadas_abona_o_dia_inteiro(self):
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': ''})
+
+        self.assertTrue(form.is_valid())
+        self.assertIsNone(form.save(commit=False).minutos_abonados)
+
+    def test_horas_abonadas_so_valem_para_um_dia(self):
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-06', 'horas_abonadas': '02:00'})
+
+        self.assertFalse(form.is_valid())
+
+    def test_horas_abonadas_invalidas_sao_rejeitadas(self):
+        for texto in ('2', 'abc', '02:75', '25:00'):
+            form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': texto})
+            self.assertFalse(form.is_valid(), texto)
+
+
+class EnviarAtestadoPeloPerfilTests(TestCase):
+    """O colaborador envia o atestado no Meu Perfil, dizendo a que dia ele se refere."""
+
+    def setUp(self):
+        self.setor = Setor.objects.create(nome='Produção')
+        self.funcionario = Funcionario.objects.create(
+            nome='Colaborador Teste', cpf='11122233396', cargo='Analista', setor=self.setor, status='ativo',
+        )
+        user = User.objects.create_user(username='colab_atestado', password='senha123')
+        Usuario.objects.create(user=user, funcionario=self.funcionario, papel='colaborador')
+        self.client.login(username='colab_atestado', password='senha123')
+        self.pdf = lambda: SimpleUploadedFile('atestado.pdf', b'%PDF-1.4 teste', content_type='application/pdf')
+
+    def test_envio_grava_o_documento_com_a_data_referente(self):
+        with tempfile.TemporaryDirectory() as pasta, self.settings(MEDIA_ROOT=pasta):
+            resposta = self.client.post(
+                reverse('enviar_atestado'), {'data_referencia': '2026-12-10', 'arquivo': self.pdf()},
+            )
+
+        self.assertRedirects(resposta, reverse('meu_perfil') + '#atestados', fetch_redirect_response=False)
+        documento = self.funcionario.documentos.get()
+        self.assertEqual(documento.tipo_documento.nome, 'Atestado Médico')
+        self.assertEqual(documento.data_referencia, date(2026, 12, 10))
+        self.assertEqual(documento.status, 'pendente')
+
+    def test_sem_a_data_nao_envia(self):
+        with tempfile.TemporaryDirectory() as pasta, self.settings(MEDIA_ROOT=pasta):
+            self.client.post(reverse('enviar_atestado'), {'arquivo': self.pdf()})
+
+        self.assertFalse(self.funcionario.documentos.exists())
+
+    def test_cada_envio_fica_guardado(self):
+        with tempfile.TemporaryDirectory() as pasta, self.settings(MEDIA_ROOT=pasta):
+            self.client.post(reverse('enviar_atestado'), {'data_referencia': '2026-12-10', 'arquivo': self.pdf()})
+            self.client.post(reverse('enviar_atestado'), {'data_referencia': '2026-12-11', 'arquivo': self.pdf()})
+
+        self.assertEqual(self.funcionario.documentos.count(), 2)
+
+    def test_meu_perfil_lista_os_atestados_enviados(self):
+        with tempfile.TemporaryDirectory() as pasta, self.settings(MEDIA_ROOT=pasta):
+            self.client.post(reverse('enviar_atestado'), {'data_referencia': '2026-12-10', 'arquivo': self.pdf()})
+
+        resposta = self.client.get(reverse('meu_perfil'))
+
+        self.assertContains(resposta, reverse('enviar_atestado'))
+        self.assertContains(resposta, '10/12/2026')
+
+    def test_meus_documentos_nao_oferece_mais_o_atestado(self):
+        TipoDocumento.objects.get_or_create(nome='Atestado Médico', defaults={'permite_varios': True})
+        TipoDocumento.objects.create(nome='Comprovante de residência')
+
+        resposta = self.client.get(reverse('meus_documentos'))
+
+        self.assertContains(resposta, 'Comprovante de residência')
+        self.assertNotContains(resposta, 'Atestado Médico')
+
+    def test_tela_de_enviar_documento_nao_oferece_o_atestado(self):
+        TipoDocumento.objects.get_or_create(nome='Atestado Médico', defaults={'permite_varios': True})
+
+        resposta = self.client.get(reverse('enviar_documento'))
+
+        self.assertNotContains(resposta, 'Atestado Médico')
+
+    def test_so_aceita_post(self):
+        self.assertEqual(self.client.get(reverse('enviar_atestado')).status_code, 405)
+
 
 class LancarAtestadoViewTests(TestCase):
     """RH/gestor registra um atestado (período de afastamento) pra um funcionário."""

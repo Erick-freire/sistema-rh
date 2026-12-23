@@ -83,11 +83,35 @@ class EnviarDocumentoForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields['arquivo'].widget.attrs['accept'] = ACCEPT_DOCUMENTO
         if funcionario is not None:
-            queryset = self.fields['tipo_documento'].queryset.exclude(nome='PIS')
+            # O atestado tem tela própria no Meu Perfil (com a data a que se refere).
+            queryset = self.fields['tipo_documento'].queryset.exclude(nome__in=['PIS', TipoDocumento.NOME_ATESTADO])
             if funcionario.status not in ('aguardando_assinatura', 'em_validacao'):
                 queryset = queryset.exclude(eh_contrato=True)
             ids_aplicaveis = [tipo.id for tipo in queryset if tipo.aplica_a(funcionario)]
             self.fields['tipo_documento'].queryset = queryset.filter(id__in=ids_aplicaveis)
+
+
+class EnviarAtestadoForm(forms.ModelForm):
+    """Atestado enviado pelo colaborador no Meu Perfil: o arquivo e o dia a que ele se refere."""
+
+    data_referencia = forms.DateField(
+        label='Dia a que o atestado se refere',
+        widget=forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+        input_formats=['%Y-%m-%d'],
+        error_messages={'required': 'Informe o dia a que o atestado se refere.'},
+    )
+
+    class Meta:
+        model = Documento
+        fields = ['data_referencia', 'arquivo']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['arquivo'].widget.attrs['accept'] = ACCEPT_DOCUMENTO
+        self.fields['arquivo'].error_messages['required'] = 'Escolha o arquivo do atestado.'
+
+    def clean_arquivo(self):
+        return validar_upload(self.cleaned_data.get('arquivo'))
 
 
 class RejeitarDocumentoForm(forms.Form):
@@ -138,7 +162,16 @@ class AtestadoForm(forms.ModelForm):
     justificativas (curso, férias, afastamento...) são lançadas na aba
     Justificativas do fechamento, e o espelho mostra o nome de cada uma nos
     dias: aqui elas viravam "Atestado".
+
+    `horas_abonadas` ("HH:MM", opcional) é o atestado de comparecimento: só essas
+    horas do dia ficam abonadas e o resto da jornada continua valendo. Em branco,
+    o dia inteiro. Fica em `Atestado.minutos_abonados`.
     """
+
+    horas_abonadas = forms.CharField(
+        required=False, max_length=5,
+        widget=forms.TextInput(attrs={'placeholder': 'HH:MM (em branco = dia inteiro)', 'inputmode': 'numeric'}),
+    )
 
     class Meta:
         model = Atestado
@@ -148,13 +181,36 @@ class AtestadoForm(forms.ModelForm):
             'data_fim': forms.DateInput(attrs={'type': 'date'}),
         }
 
+    def clean_horas_abonadas(self):
+        texto = (self.cleaned_data.get('horas_abonadas') or '').strip()
+        if not texto:
+            return None
+        partes = texto.split(':')
+        if len(partes) != 2 or not all(parte.isdigit() for parte in partes) or int(partes[1]) > 59:
+            raise forms.ValidationError('Informe as horas abonadas como HH:MM, por exemplo 02:00.')
+        minutos = int(partes[0]) * 60 + int(partes[1])
+        if minutos == 0:
+            return None  # 00:00 = nada abonado em horas; vale como o dia inteiro, igual a em branco
+        if minutos > 24 * 60:
+            raise forms.ValidationError('As horas abonadas não podem passar de 24:00.')
+        return minutos
+
     def clean(self):
         cleaned_data = super().clean()
         data_inicio = cleaned_data.get('data_inicio')
         data_fim = cleaned_data.get('data_fim')
         if data_inicio and data_fim and data_fim < data_inicio:
             raise forms.ValidationError('A data final não pode ser antes da data inicial.')
+        if cleaned_data.get('horas_abonadas') and data_inicio and data_fim and data_inicio != data_fim:
+            raise forms.ValidationError('As horas abonadas valem para um dia só: use a mesma data em De e Até.')
         return cleaned_data
+
+    def save(self, commit=True):
+        atestado = super().save(commit=False)
+        atestado.minutos_abonados = self.cleaned_data.get('horas_abonadas')
+        if commit:
+            atestado.save()
+        return atestado
 
 
 class FuncionarioForm(forms.ModelForm):

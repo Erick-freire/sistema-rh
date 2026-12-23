@@ -23,6 +23,7 @@ urlpatterns = [
     path('setores/<int:setor_id>/editar/', views.editar_setor_view, name='editar_setor'),
     path('setores/<int:setor_id>/excluir/', views.excluir_setor_view, name='excluir_setor'),
     path('meu-perfil/', views.meu_perfil_view, name='meu_perfil'),
+    path('meu-perfil/enviar-atestado/', views.enviar_atestado_view, name='enviar_atestado'),
     path('meu-perfil/foto/', views.atualizar_foto_view, name='atualizar_foto'),
     path('enviar-documento/', views.enviar_documento_view, name='enviar_documento'),
     path('meus-documentos/', views.meus_documentos_view, name='meus_documentos'),

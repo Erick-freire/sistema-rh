@@ -1481,6 +1481,65 @@ class CalculosTests(TestCase):
         self.assertEqual(dia['segundos_esperados'], 0)
         self.assertEqual(dia['segundos_falta_dia'], 0)
 
+    def test_atestado_com_meio_periodo_trabalhado_nao_gera_saldo(self):
+        # Atestado lançado no dia em que a pessoa trabalhou só meio período: nada de extra, falta ou saldo.
+        horario = _criar_horario_util(4015)
+        FuncionarioJornada.objects.create(funcionario=self.funcionario, data_inicio=date(2026, 8, 1), horario=horario)
+        segunda = date(2026, 8, 3)
+        Atestado.objects.create(funcionario=self.funcionario, data_inicio=segunda, data_fim=segunda, motivo='Consulta')
+        _bater_ponto(self.funcionario, self.equipamento, segunda, '08:00', '12:00')
+
+        resultado = calcular_periodo(self.funcionario, segunda, segunda)
+
+        dia = resultado['dias'][0]
+        self.assertTrue(dia['atestado'])
+        self.assertEqual(dia['segundos_trabalhados'], 4 * 3600)
+        self.assertEqual(dia['saldo_segundos'], 0)
+        self.assertEqual(dia['segundos_extra_50_dia'], 0)
+        self.assertEqual(dia['segundos_falta_dia'], 0)
+        self.assertEqual(resultado['totais']['extra_50_segundos'], 0)
+        self.assertEqual(resultado['totais']['extra_100_segundos'], 0)
+        self.assertEqual(resultado['totais']['falta_segundos'], 0)
+
+    def _comparecimento(self, minutos, *batidas):
+        horario = _criar_horario_util(4016)  # 8h: 08:00-12:00 e 13:00-17:00
+        FuncionarioJornada.objects.create(funcionario=self.funcionario, data_inicio=date(2026, 8, 1), horario=horario)
+        segunda = date(2026, 8, 3)
+        Atestado.objects.create(
+            funcionario=self.funcionario, data_inicio=segunda, data_fim=segunda, minutos_abonados=minutos,
+        )
+        if batidas:
+            _bater_ponto(self.funcionario, self.equipamento, segunda, *batidas)
+        return calcular_periodo(self.funcionario, segunda, segunda)
+
+    def test_comparecimento_abona_so_as_horas_informadas(self):
+        # 2h abonadas de 8h: esperado 6h; trabalhou 6h -> saldo zero, e o dia não é "Atestado" inteiro.
+        resultado = self._comparecimento(120, '10:00', '12:00', '13:00', '17:00')
+
+        dia = resultado['dias'][0]
+        self.assertFalse(dia['atestado'])
+        self.assertEqual(dia['abono_parcial_segundos'], 2 * 3600)
+        self.assertEqual(dia['segundos_esperados'], 6 * 3600)
+        self.assertEqual(dia['saldo_segundos'], 0)
+
+    def test_comparecimento_com_saida_antes_gera_falta_das_horas_que_sobraram(self):
+        # Abonou 2h mas trabalhou só 3h dos 6h esperados: 3h de falta de verdade.
+        resultado = self._comparecimento(120, '10:00', '12:00', '13:00', '14:00')
+
+        self.assertEqual(resultado['dias'][0]['segundos_falta_dia'], 3 * 3600)
+        self.assertEqual(resultado['totais']['falta_segundos'], 3 * 3600)
+
+    def test_comparecimento_com_hora_a_mais_gera_extra(self):
+        resultado = self._comparecimento(120, '10:00', '12:00', '13:00', '19:00')
+
+        self.assertEqual(resultado['dias'][0]['segundos_extra_50_dia'], 2 * 3600)
+
+    def test_comparecimento_sem_nenhuma_batida_continua_dia_falta(self):
+        # O dia só foi abonado em parte: quem não veio nem trabalhou o resto faltou.
+        resultado = self._comparecimento(120)
+
+        self.assertTrue(resultado['dias'][0]['dia_falta'])
+
 
 class DiaFaltaTests(TestCase):
     """Dia de trabalho sem nenhuma batida: fora da compensação, desconta o DSR da semana e tira a assiduidade."""
