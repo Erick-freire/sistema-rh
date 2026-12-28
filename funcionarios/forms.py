@@ -126,7 +126,7 @@ class DadosCadastraisForm(forms.ModelForm):
 
     class Meta:
         model = Funcionario
-        fields = ['matricula', 'codigo_empresa', 'cargo', 'setor', 'data_admissao', 'salario']
+        fields = ['matricula', 'codigo_empresa', 'cargo', 'setor', 'data_admissao', 'salario', 'aprendiz']
         widgets = {
             # Texto livre com sugestões: o <datalist> é renderizado no template a partir de `cargos_existentes`.
             'cargo': forms.TextInput(attrs={'list': 'cargos-existentes', 'autocomplete': 'off'}),
@@ -225,7 +225,7 @@ class FuncionarioForm(forms.ModelForm):
 class PreCadastroFuncionarioForm(forms.ModelForm):
     class Meta:
         model = Funcionario
-        fields = ['nome', 'cpf', 'cargo', 'setor', 'data_admissao']
+        fields = ['nome', 'cpf', 'cargo', 'setor', 'data_admissao', 'aprendiz']
         widgets = {
             'data_admissao': forms.DateInput(attrs={'type': 'date'}),
         }

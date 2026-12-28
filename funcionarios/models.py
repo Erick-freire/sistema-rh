@@ -91,6 +91,11 @@ class Funcionario(models.Model):
         default=False,
         help_text='Marque se o funcionário possui filho(a) menor de 18 anos.'
     )
+    aprendiz = models.BooleanField(
+        default=False,
+        help_text='Menor aprendiz (ainda sem 18 anos): não precisa enviar a reservista. '
+                  'Desmarque ao efetivar, e o documento volta a ser exigido dos homens.'
+    )
     cargo = models.CharField(max_length=100)
     salario = models.DecimalField(
         max_digits=10,
@@ -544,7 +549,8 @@ class TipoDocumento(models.Model):
 
     def aplica_a(self, funcionario):
         if self.condicao == 'sexo_masculino':
-            return funcionario.sexo == 'masculino'
+            # Aprendiz é menor de 18: ainda não tem reservista. Ao efetivar, o RH desmarca e volta a valer.
+            return funcionario.sexo == 'masculino' and not funcionario.aprendiz
         if self.condicao == 'sexo_feminino':
             return funcionario.sexo == 'feminino'
         if self.condicao == 'casado':

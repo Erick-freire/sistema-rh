@@ -1720,3 +1720,46 @@ class EquipeDoRhComAcessoRhTests(TestCase):
         self.assertTemplateUsed(resposta, 'funcionarios/colaborador/dashboard.html')
         resposta = self.client.get(reverse('listar_funcionarios'))
         self.assertRedirects(resposta, reverse('dashboard'), fetch_redirect_response=False)
+
+
+class ReservistaDeAprendizTests(TestCase):
+    """Aprendiz é menor de 18 e não tem reservista: o documento só é exigido de homens que não são aprendizes."""
+
+    def setUp(self):
+        self.setor = Setor.objects.create(nome='Produção')
+        self.reservista = TipoDocumento.objects.create(nome='Reservista Teste', obrigatorio=True, condicao='sexo_masculino')
+        self.dados = dict(
+            nome='Jovem', cpf='11122233396', cargo='Aprendiz', setor=self.setor, sexo='masculino',
+        )
+
+    def test_homem_precisa_da_reservista(self):
+        funcionario = Funcionario.objects.create(**self.dados)
+
+        self.assertIn(self.reservista, funcionario.tipos_documentos_obrigatorios())
+
+    def test_aprendiz_nao_precisa_da_reservista(self):
+        funcionario = Funcionario.objects.create(aprendiz=True, **self.dados)
+
+        self.assertNotIn(self.reservista, funcionario.tipos_documentos_obrigatorios())
+        self.assertNotIn(self.reservista, funcionario.tipos_documentos_iniciais())
+
+    def test_desmarcar_aprendiz_volta_a_exigir(self):
+        funcionario = Funcionario.objects.create(aprendiz=True, **self.dados)
+        funcionario.aprendiz = False
+        funcionario.save()
+
+        self.assertIn(self.reservista, funcionario.tipos_documentos_obrigatorios())
+
+    def test_pre_cadastro_e_ficha_aceitam_a_caixinha(self):
+        form = PreCadastroFuncionarioForm(_dados_cadastro(setor=self.setor.id, aprendiz='on'))
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertTrue(form.cleaned_data['aprendiz'])
+
+        from .forms import DadosCadastraisForm
+        funcionario = Funcionario.objects.create(aprendiz=True, **self.dados)
+        dados = dict(codigo_empresa=453, cargo='Aprendiz', setor=self.setor.id)  # caixinha desmarcada = ausente do POST
+        ficha = DadosCadastraisForm(dados, instance=funcionario)
+        self.assertTrue(ficha.is_valid(), ficha.errors)
+        ficha.save()
+        funcionario.refresh_from_db()
+        self.assertFalse(funcionario.aprendiz)

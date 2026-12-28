@@ -2493,15 +2493,21 @@ form .login-campo input#password { padding-right: 46px; }
 .ajustes-diarios__acoes > form { margin: 0; }
 
 /* Espelho dia a dia editável: cada batida é uma caixa de texto, um "Salvar" grava todas */
-.batida-input {
-    width: 4.6em; padding: 3px 4px; font: inherit; color: inherit; text-align: center;
-    border: 1px solid transparent; border-radius: 4px; background: transparent;
+/* O `.tabela-compacta input` é necessário: sem ele, `form input[type="text"]` vence e
+   cada caixa vira 100% da coluna, espremendo as outras batidas. */
+.tabela-compacta input.batida-input {
+    width: 5.2em; padding: 5px 4px; font: inherit; color: inherit; text-align: center;
+    font-variant-numeric: tabular-nums; text-overflow: ellipsis;
+    border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface);
 }
-.batida-input:hover { border-color: var(--color-border); }
-.batida-input:focus { outline: none; border-color: var(--color-primary); background: var(--color-surface); }
-.batida-input::placeholder { color: var(--color-text-muted); }
-.batida-input--manual { border-bottom: 1px dashed var(--color-primary); }
-.batida-input--alterada { border-color: var(--color-pending); background: var(--color-pending-bg); font-weight: 600; }
+.tabela-compacta input.batida-input:focus { outline: none; border-color: var(--color-primary); }
+.tabela-compacta input.batida-input::placeholder { color: var(--color-text-muted); }
+.tabela-compacta input.batida-input--manual { border-bottom: 1px dashed var(--color-primary); }
+.tabela-compacta input.batida-input--alterada { border-color: var(--color-pending); background: var(--color-pending-bg); font-weight: 600; }
+.tabela-compacta th.col-batida { text-align: center; }
+.tabela-compacta td.celula-ponto { padding-left: 10px; padding-right: 10px; text-align: center; }
+/* O "+1" fica fora do fluxo para não tirar a caixa do alinhamento da coluna. */
+.tabela-compacta td.celula-ponto > sup { position: absolute; margin: 2px 0 0 1px; }
 .espelho-salvar { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
 .espelho-salvar__acoes { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
 .espelho-salvar__acoes input[name="motivo"] { flex: 0 1 320px; min-width: 0; }

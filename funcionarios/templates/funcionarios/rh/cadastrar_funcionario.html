@@ -54,6 +54,13 @@ Novo funcionário
                 {{ jornada_form.horario }}
                 {{ jornada_form.horario.errors }}
             </div>
+            <div class="span-2" style="display: flex; align-items: center; gap: 8px;">
+                {{ form.aprendiz }}
+                <label for="{{ form.aprendiz.id_for_label }}" style="margin-bottom: 0;">
+                    Aprendiz <span style="color: var(--color-text-muted); font-size: 0.85rem;">(menor de 18: não precisa enviar a reservista)</span>
+                </label>
+                {{ form.aprendiz.errors }}
+            </div>
         </div>
         {{ jornada_form.non_field_errors }}
         <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">

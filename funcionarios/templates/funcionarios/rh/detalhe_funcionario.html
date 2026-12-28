@@ -74,6 +74,11 @@
                     {{ dados_form.data_admissao }}
                 </div>
                 {{ dados_form.data_admissao.errors }}
+                <div class="linha-dado" title="{{ dados_form.aprendiz.help_text }}">
+                    <label class="linha-dado__rotulo" for="{{ dados_form.aprendiz.id_for_label }}">Aprendiz</label>
+                    {{ dados_form.aprendiz }}
+                </div>
+                {{ dados_form.aprendiz.errors }}
                 {# Logo abaixo dos campos editáveis: no fim do card, depois dos dados só de leitura, passava despercebido. #}
                 <div class="acoes-linha" style="margin: 14px 0 6px;">
                     <button type="submit" class="btn-primario btn-sm">{% icon 'check-circle' %} Salvar alterações</button>
