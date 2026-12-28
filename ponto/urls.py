@@ -29,6 +29,7 @@ urlpatterns = [
     path('calculo/<int:funcionario_id>/<str:data>/ajustar/', views.ajustar_marcacao_view, name='ajustar_marcacao'),
     path('calculo/<int:funcionario_id>/salvar/', views.salvar_espelho_view, name='salvar_espelho'),
     path('calculo/setor/<int:setor_id>/salvar/', views.salvar_espelho_setor_view, name='salvar_espelho_setor'),
+    path('calculo/ajuste/<int:ajuste_id>/excluir/', views.excluir_ajuste_view, name='excluir_ajuste'),
     path('calculo/<int:funcionario_id>/troca-de-dia/', views.lancar_troca_de_dia_view, name='lancar_troca_de_dia'),
     path('trocas-de-dia/<int:troca_id>/excluir/', views.excluir_troca_de_dia_view, name='excluir_troca_de_dia'),
 

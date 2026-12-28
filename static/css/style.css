@@ -905,6 +905,17 @@ tr:last-child td { border-bottom: none; }
 }
 .ajuste-ponto-link .icon { width: 12px; height: 12px; }
 .celula-ponto:hover .ajuste-ponto-link { opacity: 1; }
+.ajuste-excluir {
+    display: inline-flex;
+    margin-left: 2px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    color: var(--color-error);
+    vertical-align: middle;
+}
+.ajuste-excluir .icon { width: 12px; height: 12px; }
 
 .tabela-linha--link { cursor: pointer; }
 .tabela-nome {

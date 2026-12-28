@@ -1,5 +1,5 @@
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, time, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -3443,6 +3443,60 @@ class EdicaoEspelhoTests(TestCase):
 
         self.assertEqual(resposta.status_code, 404)
         self.assertFalse(AjustePonto.objects.exists())
+
+    # ---------- horários repetidos e exclusão ----------
+
+    def _ajuste(self, horario, tipo='saida', **extra):
+        return AjustePonto.objects.create(
+            funcionario=self.funcionario, data=self.SEGUNDA, tipo_evento=tipo, horario_ajustado=horario,
+            status='aprovado', usuario=self.rh_user, **extra,
+        )
+
+    def _dia_cheio(self):
+        """6 batidas do relógio nas caixas e um ajuste manual das 18:00 em "a mais"."""
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '10:00', '10:15', '12:00', '13:00', '17:00')
+        return self._ajuste(time(18, 0))
+
+    def test_nao_lanca_horario_que_ja_existe_em_a_mais(self):
+        self._dia_cheio()
+        dados = self._form()
+        dados['b_20260803_5'] = '18:00'
+
+        resposta = self._salvar(dados)
+
+        self.assertEqual(AjustePonto.objects.count(), 1)
+        self.assertIn('Já existe uma batida às 18:00', self._mensagens(resposta)[0])
+
+    def test_lapis_nao_lanca_horario_de_batida_do_relogio(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00')
+
+        self.client.post(
+            reverse('ponto:ajustar_marcacao', args=[self.funcionario.id, '2026-08-03']),
+            {'tipo_evento': 'saida', 'data': '2026-08-03', 'horario_ajustado': '08:00', 'motivo': 'x'},
+        )
+
+        self.assertFalse(AjustePonto.objects.exists())
+
+    def test_troca_de_horarios_entre_caixas_no_mesmo_salvar_passa(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+        dados = self._form()
+        dados['b_20260803_0'] = '07:00'
+        dados['b_20260803_1'] = '08:00'  # a batida das 08:00 está saindo da entrada
+
+        self._salvar(dados)
+
+        self.assertEqual(AjustePonto.objects.filter(status='aprovado').count(), 2)
+
+    def test_exclui_lancamento_que_esta_em_a_mais(self):
+        ajuste = self._dia_cheio()
+        url = reverse('ponto:excluir_ajuste', args=[ajuste.id])
+        self.assertContains(self.client.get(self.url_espelho), url)
+
+        self.client.post(url, {'proxima': self.url_espelho})
+
+        ajuste.refresh_from_db()
+        self.assertEqual(ajuste.status, 'rejeitado')
+        self.assertNotContains(self.client.get(self.url_espelho), url)
 
 
 class EdicaoEspelhoSetorTests(TestCase):

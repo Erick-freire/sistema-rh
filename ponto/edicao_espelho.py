@@ -19,6 +19,11 @@ O que cada alteração faz:
 - batida do relógio apagada: recusado -- não há como desconsiderar batida do
   relógio, só corrigir o horário.
 
+Horário repetido: não se lança à mão um horário (data e minuto) em que a pessoa
+já tem uma batida valendo (`ja_existe_batida`). Vale também para o lápis e para
+a aprovação de pedido do colaborador. Ajuste manual que ficou em "a mais" (além
+do 3º par, sem caixa) é excluído pela lixeira (`remover_ajuste`).
+
 No espelho do setor (um dia, várias pessoas) os nomes das caixas ganham o
 prefixo da pessoa (`prefixo_do_funcionario`), e todo mundo é conferido antes
 de gravar qualquer um (`conferir_batidas` + `gravar_batidas`).
@@ -37,7 +42,7 @@ from django.utils import timezone
 
 from .calculos import MAX_PARES_EXIBIDOS, calcular_periodo
 from .forms import MENSAGEM_PERIODO_LONGO, periodo_longo_demais
-from .models import AjustePonto
+from .models import AjustePonto, MarcacaoRelogio
 from .turnos import DURACAO_MAXIMA_TURNO
 
 CELULAS_POR_DIA = 2 * MAX_PARES_EXIBIDOS
@@ -92,6 +97,60 @@ def ler_horario(texto):
 def _normalizado(texto):
     horario = ler_horario(texto)
     return horario.strftime('%H:%M') if horario else (texto or '').strip()
+
+
+def ja_existe_batida(funcionario, momento, ignorar_marcacoes=(), ignorar_ajustes=()):
+    """
+    Se a pessoa já tem uma batida valendo na data e no minuto de `momento`:
+    ajuste manual aprovado ou batida do relógio não corrigida. `ignorar_*`: as
+    que o próprio lançamento está substituindo ou removendo.
+    """
+    local = timezone.localtime(momento).replace(second=0, microsecond=0)
+    aprovados = AjustePonto.objects.filter(funcionario=funcionario, status='aprovado')
+    manual = aprovados.filter(
+        data=local.date(),
+        horario_ajustado__gte=local.time(),
+        horario_ajustado__lte=local.time().replace(second=59, microsecond=999999),
+    ).exclude(id__in=ignorar_ajustes)
+    if manual.exists():
+        return True
+    do_relogio = set(MarcacaoRelogio.objects.filter(
+        funcionario=funcionario, momento__gte=local, momento__lt=local + timedelta(minutes=1),
+    ).values_list('id', flat=True))
+    # Repetidas no mesmo minuto contam como uma só: corrigida a primeira, nenhuma vale.
+    return (
+        bool(do_relogio)
+        and not do_relogio & set(ignorar_marcacoes)
+        and not aprovados.filter(marcacao_original_id__in=do_relogio).exists()
+    )
+
+
+def mensagem_horario_repetido(momento):
+    local = timezone.localtime(momento)
+    return f'Já existe uma batida às {local:%H:%M} de {local:%d/%m/%Y}. Não é possível lançar o mesmo horário duas vezes.'
+
+
+def _erros_de_horario_repetido(funcionario, operacoes):
+    substituidas = [evento for _, evento, _, _ in operacoes if evento is not None]
+    marcacoes = {evento.marcacao_id for evento in substituidas if evento.marcacao_id}
+    ajustes = {evento.ajuste_id for evento in substituidas if evento.ajuste_id}
+    erros, novos = [], set()
+    for acao, _, _, momento in operacoes:
+        if acao != 'lancar':
+            continue
+        if momento in novos or ja_existe_batida(funcionario, momento, marcacoes, ajustes):
+            erros.append(mensagem_horario_repetido(momento))
+        novos.add(momento)
+    return erros
+
+
+def remover_ajuste(ajuste, usuario, observacao='Removido no espelho de ponto.'):
+    """Tira um ajuste manual da conta. Nada é apagado: ele fica "rejeitado"."""
+    ajuste.status = 'rejeitado'
+    ajuste.observacao_rh = observacao
+    ajuste.analisado_por = usuario
+    ajuste.analisado_em = timezone.now()
+    ajuste.save(update_fields=['status', 'observacao_rh', 'analisado_por', 'analisado_em'])
 
 
 def eventos_das_celulas(dia):
@@ -199,6 +258,7 @@ def conferir_batidas(funcionario, dados, prefixo=''):
             erros_do_dia, operacoes_do_dia = _conferir_dia(dia, dados)
             erros += erros_do_dia
             operacoes += operacoes_do_dia
+    erros += _erros_de_horario_repetido(funcionario, operacoes)
     return operacoes, erros
 
 
@@ -224,14 +284,13 @@ def gravar_batidas(funcionario, operacoes, usuario, motivo=''):
         if evento is not None and evento.ajuste_id:
             antigo = AjustePonto.objects.select_for_update().get(id=evento.ajuste_id, funcionario=funcionario)
             marcacao_original_id = antigo.marcacao_original_id
-            antigo.status = 'rejeitado'
-            antigo.observacao_rh = (
-                'Removido no espelho de ponto.' if acao == 'remover'
-                else f'Substituído no espelho de ponto por {timezone.localtime(momento):%d/%m/%Y %H:%M}.'
-            )
-            antigo.analisado_por = usuario
-            antigo.analisado_em = agora
-            antigo.save(update_fields=['status', 'observacao_rh', 'analisado_por', 'analisado_em'])
+            if acao == 'remover':
+                remover_ajuste(antigo, usuario)
+            else:
+                remover_ajuste(
+                    antigo, usuario,
+                    f'Substituído no espelho de ponto por {timezone.localtime(momento):%d/%m/%Y %H:%M}.',
+                )
         if acao == 'lancar':
             local = timezone.localtime(momento)
             AjustePonto.objects.create(

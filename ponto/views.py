@@ -1,5 +1,5 @@
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import wraps
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -418,6 +418,13 @@ def ajustar_marcacao_view(request, funcionario_id, data):
                 )
                 return redirect(url_voltar)
 
+            momento = timezone.make_aware(datetime.combine(ajuste.data, ajuste.horario_ajustado))
+            if edicao_espelho.ja_existe_batida(
+                funcionario, momento, ignorar_marcacoes=[marcacao_original.id] if marcacao_original else (),
+            ):
+                messages.error(request, edicao_espelho.mensagem_horario_repetido(momento))
+                return redirect(url_voltar)
+
             # Lançado direto pelo RH ou pelo gestor: já sai aprovado, sem passar
             # por fila de solicitação. Quem lançou fica em `analisado_por`.
             ajuste.usuario = request.user
@@ -626,6 +633,28 @@ def salvar_espelho_view(request, funcionario_id):
         )
     else:
         messages.warning(request, 'Nenhuma batida foi alterada.')
+    return redirect(voltar)
+
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+@require_POST
+def excluir_ajuste_view(request, ajuste_id):
+    """Lixeira das batidas "a mais" do espelho: exclui um lançamento manual, que não tem caixa para apagar."""
+    ajuste = get_object_or_404(
+        AjustePonto, id=ajuste_id, status='aprovado', funcionario__in=_funcionarios_permitidos(request),
+    )
+    voltar = request.POST.get('proxima')
+    if not (voltar and url_has_allowed_host_and_scheme(voltar, allowed_hosts={request.get_host()}, require_https=request.is_secure())):
+        voltar = f"{reverse('ponto:listar_calculo')}?funcionario={ajuste.funcionario_id}"
+    bloqueio = _bloqueio_se_nao_altera(request, ajuste.funcionario, voltar)
+    if bloqueio:
+        return bloqueio
+    edicao_espelho.remover_ajuste(ajuste, request.user)
+    messages.success(
+        request,
+        f'Lançamento das {ajuste.horario_ajustado:%H:%M} de {ajuste.data:%d/%m/%Y} excluído do ponto de {ajuste.funcionario.nome}.',
+    )
     return redirect(voltar)
 
 
@@ -1236,6 +1265,14 @@ def aprovar_ajuste_view(request, ajuste_id):
             f'Já existe um ajuste aprovado pra {ajuste.funcionario.nome} em {ajuste.data.strftime("%d/%m/%Y")} '
             f'({ajuste.get_tipo_evento_display()}). Rejeite este pedido ou resolva a duplicidade antes de aprovar.',
         )
+        return redirect('ponto:ajustes_pendentes')
+
+    momento = timezone.make_aware(datetime.combine(ajuste.data, ajuste.horario_ajustado))
+    if edicao_espelho.ja_existe_batida(
+        ajuste.funcionario, momento,
+        ignorar_marcacoes=[ajuste.marcacao_original_id] if ajuste.marcacao_original_id else (),
+    ):
+        messages.error(request, f'{edicao_espelho.mensagem_horario_repetido(momento)} Rejeite este pedido.')
         return redirect('ponto:ajustes_pendentes')
 
     ajuste.status = 'aprovado'

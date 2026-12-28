@@ -75,9 +75,9 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
                             {% endif %}
                             {% endwith %}
                             {% if forloop.last and dia.batidas_a_mais %}
-                            <div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Corrija pelo lápis.">
+                            <div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Batida do relógio: corrija pelo lápis. Lançamento manual: exclua pela lixeira.">
                                 a mais:{% for extra in dia.batidas_a_mais %}
-                                <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if linha.pode_alterar %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' f.id dia.data|date:'Y-m-d' %}?tipo=saida{% if extra.marcacao_id %}&marcacao_original={{ extra.marcacao_id }}{% endif %}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a>{% endif %}</span>{% endfor %}
+                                <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if linha.pode_alterar %}{% if extra.ajuste_id %}<button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_ajuste' extra.ajuste_id %}" class="ajuste-excluir" title="Excluir este lançamento" aria-label="Excluir o lançamento das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir o lançamento manual das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir lançamento">{% icon 'trash' %}</button>{% else %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' f.id dia.data|date:'Y-m-d' %}?tipo=saida{% if extra.marcacao_id %}&marcacao_original={{ extra.marcacao_id }}{% endif %}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a>{% endif %}{% endif %}</span>{% endfor %}
                             </div>
                             {% endif %}
                         </td>
@@ -115,6 +115,10 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
         </table>
     </div>
     {% if esp.algum_alteravel %}
+    <form method="post" id="excluir-ajuste-form">
+        {% csrf_token %}
+        <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+    </form>
     <form method="post" action="{% url 'ponto:salvar_espelho_setor' esp.setor.id %}" id="espelho-setor-form" data-espelho-edicao class="espelho-salvar">
         {% csrf_token %}
         <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
