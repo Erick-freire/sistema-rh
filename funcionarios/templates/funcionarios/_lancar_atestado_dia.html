@@ -1,0 +1,26 @@
+{% comment %}
+"Lançar atestado" de um dia só, com o arquivo obrigatório (28/12/2026). Espera `funcionario`, `data` e
+`enviados` (atestados da pessoa já validados pelo RH, que podem ser usados no lugar de um arquivo novo).
+Usado no espelho do setor e nos ajustes diários; na ficha e no espelho individual é o `_atestados.html`.
+{% endcomment %}
+<details class="abono-dia">
+    <summary class="btn-outline btn-sm">Lançar atestado</summary>
+    <form method="post" action="{% url 'lancar_atestado' funcionario.id %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+        <input type="hidden" name="data_inicio" value="{{ data|date:'Y-m-d' }}">
+        <input type="hidden" name="data_fim" value="{{ data|date:'Y-m-d' }}">
+        {% if enviados %}
+        <label class="espelho-ajuda">Atestado enviado pelo colaborador
+            <select name="documento" data-atestado-enviado>
+                <option value="">Anexar outro arquivo</option>
+                {% for documento in enviados %}<option value="{{ documento.id }}"{% if documento.data_referencia == data %} selected{% endif %}>{{ documento.rotulo_atestado }}</option>{% endfor %}
+            </select>
+        </label>
+        {% endif %}
+        <label class="espelho-ajuda" data-atestado-arquivo>Arquivo do atestado (PDF, JPG ou PNG até 10 MB)
+            <input type="file" name="arquivo" accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" required>
+        </label>
+        <button type="submit" class="btn-primario btn-sm" title="O dia inteiro deixa de contar como falta">Lançar atestado de {{ data|date:'d/m' }}</button>
+    </form>
+</details>

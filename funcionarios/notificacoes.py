@@ -425,7 +425,7 @@ def ocorrencia_epi_registrada(ocorrencia):
     if ocorrencia.tipo == 'advertencia':
         notificar(
             gestores, 'Advertência para aprovar',
-            f'{funcionario.nome}: {resumo} Aprovada, perde assiduidade e vale-alimentação do mês.',
+            f'{funcionario.nome}: {resumo} Aprovada, vai para o RH confirmar.',
             reverse('advertencias_equipe'), tag=tag, exceto=ocorrencia.tecnico,
         )
         return
@@ -438,7 +438,18 @@ def ocorrencia_epi_registrada(ocorrencia):
     )
 
 
+def advertencia_epi_aguardando_rh(ocorrencia):
+    notificar(
+        _usuarios_rh_dp(), 'Advertência para confirmar',
+        f'O gestor aprovou a advertência de EPI de {ocorrencia.funcionario.nome}. Só vale depois da confirmação do RH.',
+        reverse('folha:alteracoes') + '#advertencias',
+        tag=f'epi-ocorrencia-{ocorrencia.id}', exceto=ocorrencia.decidido_por,
+    )
+
+
 def advertencia_epi_decidida(ocorrencia):
+    """O RH confirmou ou recusou, ou o gestor recusou (aí nem chega ao RH)."""
+    quem = 'O RH' if ocorrencia.analisado_rh_em else 'O gestor'
     funcionario = ocorrencia.funcionario
     tag = f'epi-ocorrencia-{ocorrencia.id}'
     if ocorrencia.status_advertencia == 'aprovada':
@@ -449,14 +460,19 @@ def advertencia_epi_decidida(ocorrencia):
             f'Você perde a assiduidade e o vale-alimentação de {mes}. Assine o termo em Meus Documentos.',
             reverse('meus_documentos'), tag=tag,
         )
-        titulo, corpo = 'Advertência aprovada', f'O gestor aprovou a advertência de {funcionario.nome}.'
+        titulo, corpo = 'Advertência confirmada', f'O RH confirmou a advertência de {funcionario.nome}.'
     else:
         titulo = 'Advertência recusada'
-        corpo = f'O gestor recusou a advertência de {funcionario.nome}: {ocorrencia.motivo_recusa}'
+        corpo = f'{quem} recusou a advertência de {funcionario.nome}: {ocorrencia.motivo_recusa}'
     notificar(
         _usuarios_seguranca_rh(), titulo, corpo, reverse('listar_ocorrencias_epi'),
-        tag=tag, exceto=ocorrencia.decidido_por,
+        tag=tag, exceto=ocorrencia.analisado_rh_por or ocorrencia.decidido_por,
     )
+    if ocorrencia.analisado_rh_em and ocorrencia.decidido_por_id:
+        notificar(
+            [ocorrencia.decidido_por], titulo, corpo, reverse('advertencias_equipe'),
+            tag=tag, exceto=ocorrencia.analisado_rh_por,
+        )
 
 
 def advertencia_assinada_enviada(ocorrencia):

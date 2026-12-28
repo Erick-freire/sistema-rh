@@ -156,9 +156,51 @@ def _sem_acento_nem_caixa(texto):
     return ' '.join(sem_acento.casefold().split())
 
 
+class AtestadoEnviadoField(forms.ModelChoiceField):
+    def label_from_instance(self, documento):
+        return documento.rotulo_atestado
+
+
+def _minutos_abonados(texto):
+    """'02:30' -> 150; `ValidationError` se não for HH:MM ou passar de 24:00."""
+    partes = texto.split(':')
+    if len(partes) != 2 or not all(parte.isdigit() for parte in partes) or int(partes[1]) > 59:
+        raise forms.ValidationError('Informe as horas abonadas como HH:MM, por exemplo 02:00.')
+    minutos = int(partes[0]) * 60 + int(partes[1])
+    if minutos > 24 * 60:
+        raise forms.ValidationError('As horas abonadas não podem passar de 24:00.')
+    return minutos
+
+
+class AbonoHorasForm(forms.Form):
+    """
+    "Abonar horas" do Espelho e cálculo: num dia, as horas de falta abonadas por um
+    motivo que não é atestado. Vira um `Atestado` com `abono_de_horas`.
+    """
+    data = forms.DateField(
+        widget=forms.DateInput(attrs={'type': 'date'}),
+        error_messages={'required': 'Informe o dia.', 'invalid': 'Informe um dia válido.'},
+    )
+    horas = forms.CharField(
+        max_length=5, widget=forms.TextInput(attrs={'placeholder': 'HH:MM', 'inputmode': 'numeric'}),
+        error_messages={'required': 'Informe as horas a abonar.'},
+    )
+    motivo = forms.CharField(
+        max_length=200, widget=forms.TextInput(attrs={'placeholder': 'Ex.: reunião na escola do filho'}),
+        error_messages={'required': 'Informe o motivo do abono.'},
+    )
+
+    def clean_horas(self):
+        minutos = _minutos_abonados(self.cleaned_data['horas'])
+        if not minutos:
+            raise forms.ValidationError('As horas a abonar precisam ser maiores que 00:00.')
+        return minutos
+
+
 class AtestadoForm(forms.ModelForm):
     """
-    Só o atestado e os dias (pedido do usuário em 09/12/2026). As outras
+    Só o atestado, os dias (pedido do usuário em 09/12/2026) e o arquivo do
+    documento, obrigatório desde 28/12/2026. As outras
     justificativas (curso, férias, afastamento...) são lançadas na aba
     Justificativas do fechamento, e o espelho mostra o nome de cada uma nos
     dias: aqui elas viravam "Atestado".
@@ -173,32 +215,47 @@ class AtestadoForm(forms.ModelForm):
         widget=forms.TextInput(attrs={'placeholder': 'HH:MM (em branco = dia inteiro)', 'inputmode': 'numeric'}),
     )
 
+    # Em vez de anexar de novo: o atestado que o colaborador enviou e o RH já validou.
+    documento = AtestadoEnviadoField(
+        queryset=Documento.objects.none(), required=False, empty_label='Anexar outro arquivo',
+        widget=forms.Select(attrs={'data-atestado-enviado': ''}),
+        error_messages={'invalid_choice': 'O atestado escolhido não está validado pelo RH ou é de outra pessoa.'},
+    )
+
     class Meta:
         model = Atestado
-        fields = ['data_inicio', 'data_fim']
+        fields = ['data_inicio', 'data_fim', 'arquivo']
         widgets = {
             'data_inicio': forms.DateInput(attrs={'type': 'date'}),
             'data_fim': forms.DateInput(attrs={'type': 'date'}),
+            'arquivo': forms.FileInput(attrs={'accept': ACCEPT_DOCUMENTO}),
         }
+
+    def __init__(self, *args, funcionario=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['arquivo'].widget.attrs['required'] = True
+        if funcionario is not None:
+            self.fields['documento'].queryset = Documento.atestados_validados([funcionario])
+
+    def clean_arquivo(self):
+        return validar_upload(self.cleaned_data.get('arquivo'))
 
     def clean_horas_abonadas(self):
         texto = (self.cleaned_data.get('horas_abonadas') or '').strip()
         if not texto:
             return None
-        partes = texto.split(':')
-        if len(partes) != 2 or not all(parte.isdigit() for parte in partes) or int(partes[1]) > 59:
-            raise forms.ValidationError('Informe as horas abonadas como HH:MM, por exemplo 02:00.')
-        minutos = int(partes[0]) * 60 + int(partes[1])
-        if minutos == 0:
-            return None  # 00:00 = nada abonado em horas; vale como o dia inteiro, igual a em branco
-        if minutos > 24 * 60:
-            raise forms.ValidationError('As horas abonadas não podem passar de 24:00.')
-        return minutos
+        # 00:00 = nada abonado em horas; vale como o dia inteiro, igual a em branco
+        return _minutos_abonados(texto) or None
 
     def clean(self):
         cleaned_data = super().clean()
         data_inicio = cleaned_data.get('data_inicio')
         data_fim = cleaned_data.get('data_fim')
+        if not cleaned_data.get('arquivo') and not {'arquivo', 'documento'} & set(self.errors):
+            if cleaned_data.get('documento'):
+                cleaned_data['arquivo'] = cleaned_data['documento'].arquivo.name
+            else:
+                self.add_error('arquivo', 'Anexe o arquivo do atestado.')
         if data_inicio and data_fim and data_fim < data_inicio:
             raise forms.ValidationError('A data final não pode ser antes da data inicial.')
         if cleaned_data.get('horas_abonadas') and data_inicio and data_fim and data_inicio != data_fim:

@@ -17,7 +17,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from funcionarios import notificacoes
-from funcionarios.models import Atestado
+from funcionarios.models import Atestado, OcorrenciaEPI
 from ponto import edicao_espelho
 from ponto.calculos import _Evento
 from ponto.models import AjustePonto, FuncionarioJornada, Horario, MarcacaoRelogio, TrocaDeDia
@@ -245,9 +245,19 @@ def _aplicar_batida(alteracao, user):
 
 
 def _aplicar_atestado_lancar(alteracao, user):
+    _exigir_mes_aberto(alteracao.data_inicio, alteracao.data_fim)
     Atestado.objects.create(
         funcionario=alteracao.funcionario, data_inicio=alteracao.data_inicio, data_fim=alteracao.data_fim,
         motivo=alteracao.motivo[:200], minutos_abonados=alteracao.dados.get('minutos_abonados'),
+        lancado_por=alteracao.solicitado_por, arquivo=alteracao.arquivo.name,
+    )
+
+
+def _aplicar_horas_abonar(alteracao, user):
+    _exigir_mes_aberto(alteracao.data_inicio, alteracao.data_fim)
+    Atestado.objects.create(
+        funcionario=alteracao.funcionario, data_inicio=alteracao.data_inicio, data_fim=alteracao.data_fim,
+        motivo=alteracao.motivo[:200], minutos_abonados=alteracao.dados['minutos_abonados'], abono_de_horas=True,
         lancado_por=alteracao.solicitado_por,
     )
 
@@ -298,6 +308,8 @@ _APLICAR = {
     'batida': _aplicar_batida,
     'atestado_lancar': _aplicar_atestado_lancar,
     'atestado_excluir': _aplicar_atestado_excluir,
+    'horas_abonar': _aplicar_horas_abonar,
+    'horas_excluir': _aplicar_atestado_excluir,
     'troca_lancar': _aplicar_troca_lancar,
     'troca_excluir': _aplicar_troca_excluir,
     'jornada': _aplicar_jornada,
@@ -375,6 +387,14 @@ def pendentes_do_fechamento(fechamento):
     )
     pedidos = AjustePonto.objects.filter(status='pendente_rh', data__gte=inicio, data__lte=fim)
     return alteracoes, pedidos
+
+
+def advertencias_a_confirmar(fechamento=None):
+    """Advertências de EPI que o gestor aprovou e o RH ainda não confirmou (só as do mês, com `fechamento`)."""
+    advertencias = OcorrenciaEPI.objects.filter(tipo='advertencia', status_advertencia='pendente_rh')
+    if fechamento is not None:
+        advertencias = advertencias.filter(services.registrada_no_mes(fechamento.competencia))
+    return advertencias
 
 
 def pedidos_com_o_gestor(fechamento):

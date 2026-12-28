@@ -877,9 +877,17 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
         self.user_seguranca = _criar_usuario('Tecnico SST', '33333333333', 'seguranca_trabalho', self.setor)
         self.user_colaborador = _criar_usuario('Operador', '44444444444', 'colaborador', self.setor)
         self.user_gestor = _criar_usuario('Gestora', '55555555555', 'gestor', self.setor)
+        self.user_dp = _criar_usuario('Dp', '55555555556', 'dp', Setor.objects.create(nome='DP'))
         outro_setor = Setor.objects.create(nome='Expedição')
         self.user_gestor_outro = _criar_usuario('Outro Gestor', '66666666666', 'gestor', outro_setor)
         self.funcionario = Funcionario.objects.get(cpf='44444444444')
+
+    def _aprovar(self, ocorrencia):
+        """O gestor aprova e o RH confirma (28/12/2026)."""
+        self.client.force_login(self.user_gestor)
+        self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
+        self.client.force_login(self.user_dp)
+        self.client.post(reverse('confirmar_advertencia_epi', args=[ocorrencia.id]))
 
     def _registrar(self, tipo, funcionario=None, data='2026-10-05'):
         self.client.force_login(self.user_seguranca)
@@ -932,7 +940,17 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
 
         self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
         ocorrencia.refresh_from_db()
-        self.assertEqual((ocorrencia.status_advertencia, ocorrencia.decidido_por), ('aprovada', self.user_gestor))
+        self.assertEqual((ocorrencia.status_advertencia, ocorrencia.decidido_por), ('pendente_rh', self.user_gestor))
+        self.client.force_login(self.user_colaborador)
+        self.assertNotContains(self.client.get(reverse('meus_epis')), 'Sem óculos na linha.')
+
+        self.client.force_login(self.user_dp)
+        response = self.client.get(reverse('folha:alteracoes'))
+        self.assertEqual(list(response.context['advertencias']), [ocorrencia])
+        self.assertEqual(response.context['badge_alteracoes_gestor'], 1)
+        self.client.post(reverse('confirmar_advertencia_epi', args=[ocorrencia.id]))
+        ocorrencia.refresh_from_db()
+        self.assertEqual((ocorrencia.status_advertencia, ocorrencia.analisado_rh_por), ('aprovada', self.user_dp))
 
         # Mês da perda = mês em que a ocorrência foi registrada (hoje, no teste).
         mes = timezone.localdate().strftime('%m/%Y')
@@ -992,6 +1010,17 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
         self.client.force_login(self.user_gestor)
         self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
         linha.refresh_from_db()
+        self.assertTrue(linha.assiduidade and linha.vale_alimentacao)  # só o gestor aprovou: ainda não perde
+        self.assertTrue(services.calcular_ponto(self.funcionario, novembro)['valores']['assiduidade'])
+
+        # A folha do mês não fecha com ela esperando o RH.
+        self.client.force_login(self.user_dp)
+        self.client.post(reverse('folha:fechar', args=[fechamento.id]))
+        fechamento.refresh_from_db()
+        self.assertTrue(fechamento.aberto)
+
+        self.client.post(reverse('confirmar_advertencia_epi', args=[ocorrencia.id]))
+        linha.refresh_from_db()
         self.assertEqual((linha.assiduidade, linha.vale_alimentacao), (False, False))  # fechamento aberto: recalculou
 
         valores = services.calcular_ponto(self.funcionario, outubro)['valores']
@@ -1000,10 +1029,46 @@ class OcorrenciaAvisoOuAdvertenciaTests(TestCase):
     def _advertencia_aprovada(self):
         self._registrar('advertencia')
         ocorrencia = OcorrenciaEPI.objects.get()
-        self.client.force_login(self.user_gestor)
-        self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
+        self._aprovar(ocorrencia)
         ocorrencia.refresh_from_db()
         return ocorrencia
+
+    def test_rh_recusa_a_advertencia_que_o_gestor_aprovou(self):
+        self._registrar('advertencia')
+        ocorrencia = OcorrenciaEPI.objects.get()
+        self.client.force_login(self.user_gestor)
+        self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
+        self.client.force_login(self.user_dp)
+        url = reverse('recusar_advertencia_epi_rh', args=[ocorrencia.id])
+        self.client.post(url, {'motivo_recusa': ' '})
+        ocorrencia.refresh_from_db()
+        self.assertEqual(ocorrencia.status_advertencia, 'pendente_rh')
+        self.client.post(url, {'motivo_recusa': 'Foto não mostra.'})
+        ocorrencia.refresh_from_db()
+        self.assertEqual((ocorrencia.situacao_advertencia, bool(ocorrencia.arquivo_advertencia)), ('Recusada pelo RH', False))
+        self.client.force_login(self.user_gestor)
+        self.assertContains(self.client.get(reverse('advertencias_equipe')), 'Foto não mostra.')
+
+    def test_rh_nao_confirma_antes_do_gestor_e_so_o_rh_confirma(self):
+        self._registrar('advertencia')
+        ocorrencia = OcorrenciaEPI.objects.get()
+        url = reverse('confirmar_advertencia_epi', args=[ocorrencia.id])
+        self.client.force_login(self.user_dp)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.client.force_login(self.user_gestor)
+        self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
+        for user in (self.user_gestor, self.user_seguranca, self.user_colaborador):
+            self.client.force_login(user)
+            self.client.post(url)
+        ocorrencia.refresh_from_db()
+        self.assertEqual(ocorrencia.status_advertencia, 'pendente_rh')
+
+    def test_gestor_com_acesso_de_rh_ja_confirma(self):
+        Usuario.objects.filter(user=self.user_gestor).update(acesso_rh=True)
+        self._registrar('advertencia')
+        self.client.force_login(self.user_gestor)
+        self.client.post(reverse('aprovar_advertencia_epi', args=[OcorrenciaEPI.objects.get().id]))
+        self.assertEqual(OcorrenciaEPI.objects.get().status_advertencia, 'aprovada')
 
     def _enviar_termo_assinado(self, ocorrencia, user=None):
         self.client.force_login(user or self.user_colaborador)

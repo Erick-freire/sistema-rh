@@ -302,9 +302,10 @@ document.addEventListener('DOMContentLoaded', function () {
             <tbody>
                 {% for dia in resultado.dias %}
                 <tr {% if dia.sem_jornada %}style="background-color: var(--color-error-bg);"{% elif dia.folga %}style="background-color: var(--color-neutral-bg);"{% elif dia.marcacao_impar %}style="background-color: var(--color-pending-bg);"{% endif %}
-                    title="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.abono_parcial_segundos %}Atestado de comparecimento: {{ dia.abono_parcial_segundos|horas }} abonadas{% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
+                    title="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.abono_parcial_segundos %}Atestado de comparecimento: {{ dia.abono_parcial_segundos|horas }} abonadas{% elif dia.abono_horas_segundos %}Horas abonadas: {{ dia.abono_horas_segundos|horas }} ({{ dia.abono_horas_motivo }}){% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
                     <td>
                         {{ dia.data|date:'d/m' }} - {{ dia.data|date:'D' }}
+                        {% if dia.abono_horas_segundos %}<br><span class="espelho-ajuda" title="{{ dia.abono_horas_motivo }}">Abono: {{ dia.abono_horas_segundos|horas }}</span>{% endif %}
                         {% if dia.troca %}<br><span class="espelho-ajuda">Compensa em {{ dia.troca.data_compensacao|date:'d/m' }}</span>{% endif %}
                         {% for c in dia.compensa %}<br><span class="espelho-ajuda" title="Horas deste dia usadas para pagar a falta ou o atraso combinado (não entram como extra).">Paga horas de {{ c.troca.data_falta|date:'d/m' }}: {{ c.segundos|horas }}</span>{% endfor %}
                     </td>

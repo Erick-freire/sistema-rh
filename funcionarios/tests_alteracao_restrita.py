@@ -5,12 +5,14 @@ RH) foi desfeita a pedido do usuário em 03/12/2026: DP/RH altera a si mesmo e a
 todos, e o gestor comum, a equipe. A linha da folha está em
 `folha.tests.LinhaDeQuemEDpRhTests`.
 """
+import tempfile
 from datetime import date, time
 from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
-from django.test import TestCase
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from ponto.models import AjustePonto
@@ -18,6 +20,12 @@ from ponto.models import AjustePonto
 from .models import MENSAGEM_ALTERACAO_RESTRITA, Atestado, Funcionario, Setor, Usuario
 
 
+def _atestado_pdf():
+    """O arquivo que "Lançar atestado" exige desde 28/12/2026."""
+    return SimpleUploadedFile('atestado.pdf', b'%PDF-1.4 atestado', content_type='application/pdf')
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class AlteracaoPorDpRhTests(TestCase):
     def setUp(self):
         self.producao = Setor.objects.create(nome='Produção')
@@ -109,7 +117,7 @@ class AlteracaoPorDpRhTests(TestCase):
 
         resposta = self.client.post(
             reverse('lancar_atestado', args=[self.dp.funcionario_id]),
-            {'data_inicio': '2026-11-10', 'data_fim': '2026-11-12'},
+            {'arquivo': _atestado_pdf(), 'data_inicio': '2026-11-10', 'data_fim': '2026-11-12'},
         )
 
         self.assertTrue(Atestado.objects.filter(funcionario=self.dp.funcionario).exists())

@@ -39,7 +39,7 @@ from .pwa_views import desvincular_push_da_sessao
 from .forms import (
     MeuPerfilForm, FotoPerfilForm, EnviarDocumentoForm, FuncionarioForm, PreCadastroFuncionarioForm,
     DadosCadastraisForm, SolicitarFeriasForm, ProporOutraDataForm, SugerirAlteracaoForm, AvisoFeriasForm,
-    RejeitarDocumentoForm, AtestadoForm, EnviarAtestadoForm, TermoComodatoForm, ItemComodatoFormSet, SetorForm,
+    RejeitarDocumentoForm, AbonoHorasForm, AtestadoForm, EnviarAtestadoForm, TermoComodatoForm, ItemComodatoFormSet, SetorForm,
 )
 from .utils import formatar_cpf, formatar_moeda, salario_por_extenso, data_por_extenso, data_curta_por_extenso
 
@@ -765,21 +765,21 @@ def assinatura_gov_view(request):
 def ver_documento_view(request, documento_id):
     documento = get_object_or_404(Documento, id=documento_id)
 
-    try:
-        usuario = request.user.usuario
-    except Usuario.DoesNotExist:
-        messages.error(request, 'Você não tem permissão para acessar este documento.')
-        return redirect('dashboard')
-
-    eh_dono = usuario.funcionario_id == documento.funcionario_id
-    eh_rh = usuario.eh_dp_ou_rh()
-    eh_gestor_da_equipe = usuario.papel == 'gestor' and usuario.opera(documento.funcionario)
-
-    if not (eh_dono or eh_rh or eh_gestor_da_equipe):
+    if not _pode_ver_documentos_de(request.user, documento.funcionario):
         messages.error(request, 'Você não tem permissão para acessar este documento.')
         return redirect('dashboard')
 
     return resposta_de_arquivo(documento.arquivo, documento.nome_arquivo)
+
+
+def _pode_ver_documentos_de(user, funcionario):
+    """O dono, o RH/DP e o gestor da equipe."""
+    usuario = Usuario.objects.filter(user=user).first()
+    return usuario is not None and (
+        usuario.funcionario_id == funcionario.id
+        or usuario.eh_dp_ou_rh()
+        or (usuario.papel == 'gestor' and usuario.opera(funcionario))
+    )
 
 
 @login_required
@@ -974,7 +974,7 @@ def _contexto_detalhe_funcionario(funcionario, usuario, dados_form=None):
         'jornada_form': FuncionarioJornadaForm(),
         'dados_form': dados_form or DadosCadastraisForm(instance=funcionario),
         'atestados': funcionario.atestados.select_related('lancado_por__usuario__funcionario')[:10],
-        'atestado_form': AtestadoForm(auto_id='atestado_%s'),  # a jornada também tem `data_inicio`
+        'atestado_form': AtestadoForm(auto_id='atestado_%s', funcionario=funcionario),  # a jornada também tem `data_inicio`
         # Só termos já devolvidos assinados. Rejeitado volta a aguardar assinatura e sai
         # daqui até o colaborador reenviar; o acompanhamento completo fica na lista de comodatos.
         'comodatos': funcionario.comodatos.exclude(arquivo_assinado='').exclude(arquivo_assinado__isnull=True)
@@ -1023,7 +1023,8 @@ def lancar_atestado_view(request, funcionario_id):
     """
     Abono por atestado: nos dias do período o espelho mostra "Atestado", sem
     falta nem desconto, e a assiduidade não se perde. O RH lança para todos; o
-    gestor, para a equipe dele, e só vale depois que o RH aprova. Volta para `proxima` (o espelho) ou para a ficha.
+    gestor, para a equipe dele, e só vale depois que o RH aprova. Mês com a
+    folha fechada não muda. Volta para `proxima` (o espelho) ou para a ficha.
     """
     usuario = request.user.usuario
     funcionario = get_object_or_404(Funcionario, id=funcionario_id)
@@ -1035,8 +1036,14 @@ def lancar_atestado_view(request, funcionario_id):
     if request.method == 'POST' and not usuario.pode_alterar_ponto_e_folha_de(funcionario):
         messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
     elif request.method == 'POST':
-        form = AtestadoForm(request.POST)
-        if form.is_valid() and aprovacao.precisa_do_rh(request.user):
+        form = AtestadoForm(request.POST, request.FILES, funcionario=funcionario)
+        fechados = (
+            competencias_fechadas((form.cleaned_data['data_inicio'], form.cleaned_data['data_fim']))
+            if form.is_valid() else ()
+        )
+        if fechados:
+            messages.error(request, mensagem_folha_fechada(fechados))
+        elif form.is_valid() and aprovacao.precisa_do_rh(request.user):
             atestado = form.save(commit=False)
             horas = f' ({atestado.horas_abonadas_texto} abonadas)' if atestado.minutos_abonados else ''
             periodo = f'{atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}'
@@ -1045,7 +1052,7 @@ def lancar_atestado_view(request, funcionario_id):
                 f'atestado:{atestado.data_inicio:%Y-%m-%d}:{atestado.data_fim:%Y-%m-%d}',
                 f'Atestado de {periodo}', valor_novo=f'abonar{horas}', motivo=atestado.motivo,
                 data_inicio=atestado.data_inicio, data_fim=atestado.data_fim,
-                dados={'minutos_abonados': atestado.minutos_abonados},
+                dados={'minutos_abonados': atestado.minutos_abonados}, arquivo=form.cleaned_data['arquivo'],
             )
             messages.success(
                 request, f'Atestado de {funcionario.nome} ({periodo}) enviado ao RH. Só vale depois da aprovação.',
@@ -1078,6 +1085,70 @@ def lancar_atestado_view(request, funcionario_id):
     return _voltar_do_atestado(request, funcionario)
 
 
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+@require_POST
+def abonar_horas_view(request, funcionario_id):
+    """
+    "Abonar horas" do Espelho e cálculo: num dia, abona as horas de falta por um
+    motivo que não é atestado. Mesmas regras do atestado: o RH lança para todos;
+    o do gestor só vale depois que o RH aprova; mês com a folha fechada não muda.
+    """
+    usuario = request.user.usuario
+    funcionario = get_object_or_404(Funcionario, id=funcionario_id)
+
+    if not usuario.opera(funcionario):
+        messages.error(request, 'Você não tem permissão para essa ação.')
+        return redirect('dashboard')
+
+    form = AbonoHorasForm(request.POST)
+    if not usuario.pode_alterar_ponto_e_folha_de(funcionario):
+        messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
+    elif not form.is_valid():
+        erros = ' '.join(erro for lista in form.errors.values() for erro in lista)
+        messages.error(request, f'Não foi possível abonar as horas. {erros}')
+    elif fechados := competencias_fechadas((form.cleaned_data['data'], form.cleaned_data['data'])):
+        messages.error(request, mensagem_folha_fechada(fechados))
+    else:
+        dia = form.cleaned_data['data']
+        abono = Atestado(
+            funcionario=funcionario, data_inicio=dia, data_fim=dia, motivo=form.cleaned_data['motivo'],
+            minutos_abonados=form.cleaned_data['horas'], abono_de_horas=True, lancado_por=request.user,
+        )
+        chave = f'abono-horas:{dia:%Y-%m-%d}'
+        if aprovacao.precisa_do_rh(request.user):
+            aprovacao.registrar(
+                request.user, 'horas_abonar', funcionario, chave, f'Abono de horas de {dia:%d/%m/%Y}',
+                valor_novo=f'abonar {abono.horas_abonadas_texto}', motivo=abono.motivo, data_inicio=dia, data_fim=dia,
+                dados={'minutos_abonados': abono.minutos_abonados},
+            )
+            messages.success(
+                request,
+                f'Abono de {abono.horas_abonadas_texto} de {funcionario.nome} em {dia:%d/%m/%Y} enviado ao RH. '
+                'Só vale depois da aprovação.',
+            )
+        else:
+            abono.save()
+            aprovacao.superar(funcionario, [chave], request.user)
+            messages.success(
+                request, f'{abono.horas_abonadas_texto} abonadas para {funcionario.nome} em {dia:%d/%m/%Y}: {abono.motivo}.',
+            )
+
+    return _voltar_do_atestado(request, funcionario)
+
+
+@login_required
+def ver_atestado_view(request, atestado_id):
+    """O arquivo anexado ao lançar o atestado: para quem pode ver os documentos da pessoa."""
+    atestado = get_object_or_404(Atestado.objects.select_related('funcionario'), id=atestado_id)
+    if not _pode_ver_documentos_de(request.user, atestado.funcionario):
+        messages.error(request, 'Você não tem permissão para acessar este documento.')
+        return redirect('dashboard')
+    if not atestado.arquivo:
+        raise Http404
+    return resposta_de_arquivo(atestado.arquivo)
+
+
 def _voltar_do_atestado(request, funcionario):
     proxima = request.POST.get('proxima')
     if proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
@@ -1090,7 +1161,7 @@ def _voltar_do_atestado(request, funcionario):
 @require_POST
 def excluir_atestado_view(request, atestado_id):
     """
-    Apaga um atestado lançado errado (data trocada, por exemplo); quem pode
+    Apaga um atestado ou abono de horas lançado errado (data trocada, por exemplo); quem pode
     lançar para a pessoa pode excluir. Mês com a folha fechada não muda.
     """
     usuario = request.user.usuario
@@ -1101,29 +1172,35 @@ def excluir_atestado_view(request, atestado_id):
         messages.error(request, 'Você não tem permissão para essa ação.')
         return redirect('dashboard')
 
+    periodo = f'{atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}'
+    if atestado.abono_de_horas:
+        tipo, nome, periodo = 'horas_excluir', 'Abono de horas', f'{atestado.data_inicio:%d/%m/%Y}'
+    else:
+        tipo, nome = 'atestado_excluir', 'Atestado'
+
     fechados = competencias_fechadas((atestado.data_inicio, atestado.data_fim))
     if not usuario.pode_alterar_ponto_e_folha_de(funcionario):
         messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
     elif fechados:
         messages.error(request, mensagem_folha_fechada(fechados))
     elif aprovacao.precisa_do_rh(request.user) and aprovacao.foi_o_rh(atestado.lancado_por):
-        messages.error(request, 'Este atestado foi lançado pelo RH. Para excluir, fale com o RH.')
+        messages.error(request, f'{nome} lançado pelo RH. Para excluir, fale com o RH.')
     elif aprovacao.precisa_do_rh(request.user):
-        periodo = f'{atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}'
+        horas = f' {atestado.horas_abonadas_texto}' if atestado.abono_de_horas else ''
         aprovacao.registrar(
-            request.user, 'atestado_excluir', funcionario, f'atestado-excluir:{atestado.id}', f'Atestado de {periodo}',
-            valor_anterior='abonado', valor_novo='excluir', data_inicio=atestado.data_inicio, data_fim=atestado.data_fim,
+            request.user, tipo, funcionario, f'atestado-excluir:{atestado.id}', f'{nome} de {periodo}',
+            valor_anterior=f'abonado{horas}', valor_novo='excluir', data_inicio=atestado.data_inicio, data_fim=atestado.data_fim,
             dados={'atestado_id': atestado.id},
         )
         messages.success(
-            request, f'Exclusão do atestado de {funcionario.nome} ({periodo}) enviada ao RH. Só vale depois da aprovação.',
+            request, f'Exclusão do {nome.lower()} de {funcionario.nome} ({periodo}) enviada ao RH. Só vale depois da aprovação.',
         )
     else:
         aprovacao.superar(funcionario, [f'atestado-excluir:{atestado.id}'], request.user)
         atestado.delete()
         messages.success(
             request,
-            f'Atestado de {funcionario.nome} ({atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}) excluído. '
+            f'{nome} de {funcionario.nome} ({periodo}) excluído. '
             'Se a folha do mês já foi calculada, recalcule o ponto da pessoa no fechamento.',
         )
     return _voltar_do_atestado(request, funcionario)

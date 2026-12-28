@@ -13,6 +13,7 @@ from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from funcionarios.models import Funcionario, OcorrenciaEPI
@@ -56,23 +57,29 @@ def _dias_de_atestado(funcionario, inicio, fim):
     return len(dias)
 
 
+def registrada_no_mes(competencia):
+    """Filtro de `OcorrenciaEPI`: a perda é do mês em que a ocorrência foi REGISTRADA (decisão de 18/11/2026)."""
+    inicio, fim = periodo_da_competencia(competencia)
+    return Q(
+        criado_em__gte=timezone.make_aware(datetime.combine(inicio, time.min)),
+        criado_em__lt=timezone.make_aware(datetime.combine(fim + timedelta(days=1), time.min)),
+    )
+
+
 def calcular_ponto(funcionario, competencia):
     """
     As colunas do ponto de um funcionário na competência, mais os alertas do
     cálculo. Atestados = dias corridos de atestado dentro do mês. Assiduidade
-    é a do cálculo (perde com Dia Falta ou com advertência de EPI aprovada,
+    é a do cálculo (perde com Dia Falta ou com advertência de EPI confirmada,
     registrada no mês) -- o RH ajusta quando precisar. O
     vale-alimentação segue a mesma regra (faltou, perdeu); o gestor ou o RH
     marca de novo quem recebe mesmo assim.
     """
     inicio, fim = periodo_da_competencia(competencia)
     totais = calcular_periodo(funcionario, inicio, fim)['totais']
-    # Advertência de EPI aprovada pelo gestor: perde como se tivesse faltado, no
-    # mês em que a ocorrência foi REGISTRADA (decisão do usuário em 18/11/2026).
+    # Advertência de EPI confirmada pelo RH (28/12/2026): perde como se tivesse faltado.
     advertencias = OcorrenciaEPI.objects.filter(
-        funcionario=funcionario, tipo='advertencia', status_advertencia='aprovada',
-        criado_em__gte=timezone.make_aware(datetime.combine(inicio, time.min)),
-        criado_em__lt=timezone.make_aware(datetime.combine(fim + timedelta(days=1), time.min)),
+        registrada_no_mes(competencia), funcionario=funcionario, tipo='advertencia', status_advertencia='aprovada',
     ).count()
     perdeu = totais['perdeu_assiduidade'] or advertencias > 0
     return {

@@ -76,7 +76,10 @@ def usuario_logado(request):
         # Pedidos de nova senha feitos pela tela de login.
         contexto['badge_pedidos_senha'] = SolicitacaoSenha.pendentes().count()
         # O que os gestores mudaram no ponto e na folha e espera o RH.
-        contexto['badge_alteracoes_gestor'] = AlteracaoGestor.objects.filter(status='pendente').count()
+        contexto['badge_alteracoes_gestor'] = (
+            AlteracaoGestor.objects.filter(status='pendente').count()
+            + OcorrenciaEPI.objects.filter(tipo='advertencia', status_advertencia='pendente_rh').count()
+        )
 
     if usuario.papel == 'gestor' or usuario.eh_dp_ou_rh():
         # Pedidos dos colaboradores: primeiro o gestor da equipe, depois o RH. O

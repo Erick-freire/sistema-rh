@@ -91,10 +91,12 @@ def _dias_atestado(funcionario):
     {dia: segundos abonados ou None}. None = atestado do dia inteiro; um número =
     atestado de comparecimento (`Atestado.minutos_abonados`), em que só essas horas
     saem da jornada do dia. O dia inteiro vale mais que o parcial; parciais do
-    mesmo dia somam.
+    mesmo dia somam. As horas abonadas sem atestado ficam em `_horas_abonadas`.
     """
     dias = {}
     for atestado in funcionario.atestados.all():
+        if atestado.abono_de_horas:
+            continue
         abonados = atestado.minutos_abonados * 60 if atestado.minutos_abonados else None
         data = atestado.data_inicio
         while data <= atestado.data_fim:
@@ -103,6 +105,17 @@ def _dias_atestado(funcionario):
             elif dias[data] is not None:  # já tem parcial: o dia inteiro vence, parcial soma
                 dias[data] = None if abonados is None else dias[data] + abonados
             data += timedelta(days=1)
+    return dias
+
+
+def _horas_abonadas(funcionario):
+    """{dia: (segundos, motivos)} do "Abonar horas" (`Atestado.abono_de_horas`); vários no mesmo dia somam."""
+    dias = {}
+    # Do mais antigo para o mais novo, em Python para usar o prefetch.
+    for abono in sorted(funcionario.atestados.all(), key=lambda atestado: atestado.id):
+        if abono.abono_de_horas:
+            segundos, motivos = dias.get(abono.data_inicio, (0, []))
+            dias[abono.data_inicio] = (segundos + (abono.minutos_abonados or 0) * 60, [*motivos, abono.motivo])
     return dias
 
 
@@ -464,6 +477,7 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
     hoje = timezone.localdate()
     dias_ferias = _dias_ferias_aprovadas(funcionario)
     dias_atestado = _dias_atestado(funcionario)
+    horas_abonadas = _horas_abonadas(funcionario)
 
     # Dois dias a mais de cada lado: o turno que começou antes do período pode
     # terminar dentro dele, e o último turno do período pode terminar depois.
@@ -508,6 +522,13 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
         abono_parcial = dados['abono_parcial_segundos']
         # Atestado de comparecimento: as horas abonadas saem do esperado (nunca abaixo de zero).
         segundos_esperados = max(0, _segundos_esperados(horario_dia) - abono_parcial)
+        # "Abonar horas": cobre só o que faltou para o esperado, então nunca vira extra. Na
+        # justificativa que não abona (suspensão) não vale, como o atestado.
+        segundos_abono, motivos_abono = horas_abonadas.get(dia_atual, (0, []))
+        abono_horas = 0 if justificativa is not None else min(
+            segundos_abono, max(0, segundos_esperados - segundos_trabalhados),
+        )
+        segundos_esperados -= abono_horas
         entrada_esperada = _primeira_entrada(horario_dia) if horario_dia else None
         saida_esperada = _ultima_saida(horario_dia) if horario_dia else None
         saldo_segundos = segundos_trabalhados - segundos_esperados
@@ -539,6 +560,9 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
             'atestado': em_atestado,
             # Atestado de comparecimento: horas abonadas do dia (já fora do esperado); 0 se não há.
             'abono_parcial_segundos': abono_parcial,
+            # "Abonar horas": a parte da falta coberta (também já fora do esperado) e os motivos.
+            'abono_horas_segundos': abono_horas,
+            'abono_horas_motivo': '; '.join(motivos_abono) if abono_horas else '',
             'feriado': dados['em_feriado'],
             'justificativa': justificativa,
             'marcacoes': marcacoes,
@@ -772,6 +796,8 @@ def situacao_do_dia(dia, hoje):
     elif dia.get('troca'):
         # Falta ou atraso combinado com o gestor: não é pendência de correção.
         return f"Compensa em {dia['troca'].data_compensacao:%d/%m}", 'inativo', False
+    elif dia.get('abono_horas_segundos') and not dia['marcacoes'] and not dia['segundos_esperados']:
+        return 'Horas abonadas', 'inativo', False
     elif dia['segundos_trabalhados'] == 0:
         texto, cor = 'Sem batidas', 'rejeitado'
     elif dia['saldo_segundos'] < 0:

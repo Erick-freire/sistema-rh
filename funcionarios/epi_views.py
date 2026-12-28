@@ -593,6 +593,8 @@ def ver_foto_ocorrencia_view(request, ocorrencia_id):
         raise Http404
     pode_ver = (
         usuario.eh_seguranca_ou_rh()
+        # O DP não opera o módulo de EPI, mas confere a foto da advertência que vai confirmar.
+        or (usuario.eh_dp_ou_rh() and ocorrencia.status_advertencia == 'pendente_rh')
         or usuario.funcionario_id == ocorrencia.funcionario_id
         or (usuario.papel == 'gestor' and usuario.equipe().filter(id=ocorrencia.funcionario_id).exists())
     )
@@ -826,8 +828,8 @@ def ver_foto_troca_epi_view(request, solicitacao_id):
 
 # ---------- Ocorrências da equipe (gestor) ----------
 # O gestor é avisado de toda ocorrência da equipe e aprova ou recusa as
-# advertências. Aprovada, o colaborador perde assiduidade e vale-alimentação
-# no mês da ocorrência (folha.services.calcular_ponto).
+# advertências; a aprovada segue para o RH/DP confirmar (28/12/2026). Só então
+# o colaborador perde assiduidade e vale-alimentação (folha.services.calcular_ponto).
 
 def _ocorrencias_da_equipe(usuario):
     return OcorrenciaEPI.objects.filter(funcionario__in=usuario.equipe()).select_related(
@@ -889,10 +891,26 @@ def _advertencia_pendente_da_equipe(request, ocorrencia_id):
 @require_POST
 def aprovar_advertencia_view(request, ocorrencia_id):
     ocorrencia = _advertencia_pendente_da_equipe(request, ocorrencia_id)
-    ocorrencia.status_advertencia = 'aprovada'
     ocorrencia.decidido_por = request.user
     ocorrencia.decidido_em = timezone.now()
     ocorrencia.motivo_recusa = ''
+    if request.user.usuario.eh_dp_ou_rh():  # gestor com acesso de RH: a aprovação dele já é a do RH
+        _confirmar_advertencia(request, ocorrencia)
+    else:
+        ocorrencia.status_advertencia = 'pendente_rh'
+        ocorrencia.save()
+        notificacoes.advertencia_epi_aguardando_rh(ocorrencia)
+        messages.success(
+            request, f'Advertência de {ocorrencia.funcionario.nome} aprovada e enviada ao RH. Só vale depois da confirmação.',
+        )
+    return redirect('advertencias_equipe')
+
+
+def _confirmar_advertencia(request, ocorrencia):
+    """A palavra final do RH/DP: aplica na folha, gera o termo e avisa o colaborador."""
+    ocorrencia.status_advertencia = 'aprovada'
+    ocorrencia.analisado_rh_por = request.user
+    ocorrencia.analisado_rh_em = timezone.now()
     ocorrencia.save()
     aviso_folha = _aplicar_advertencia_na_folha(ocorrencia)
     termo_ok = _gerar_pdf_advertencia(ocorrencia)
@@ -902,10 +920,39 @@ def aprovar_advertencia_view(request, ocorrencia_id):
                    else ' O termo não pôde ser gerado: a Segurança do Trabalho gera de novo em Não Conformidades.')
     messages.success(
         request,
-        f'Advertência de {ocorrencia.funcionario.nome} aprovada: perde assiduidade e vale-alimentação de {mes}.'
+        f'Advertência de {ocorrencia.funcionario.nome} confirmada: perde assiduidade e vale-alimentação de {mes}.'
         f'{aviso_folha}{aviso_termo}',
     )
-    return redirect('advertencias_equipe')
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def confirmar_advertencia_rh_view(request, ocorrencia_id):
+    _confirmar_advertencia(request, get_object_or_404(
+        OcorrenciaEPI.objects.select_related('funcionario'), id=ocorrencia_id,
+        tipo='advertencia', status_advertencia='pendente_rh',
+    ))
+    return redirect('folha:alteracoes')
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def recusar_advertencia_rh_view(request, ocorrencia_id):
+    ocorrencia = get_object_or_404(OcorrenciaEPI, id=ocorrencia_id, tipo='advertencia', status_advertencia='pendente_rh')
+    motivo = request.POST.get('motivo_recusa', '').strip()
+    if not motivo:
+        messages.error(request, 'Informe o motivo da recusa: o gestor e a Segurança do Trabalho vão ver.')
+        return redirect('folha:alteracoes')
+    ocorrencia.status_advertencia = 'recusada'
+    ocorrencia.analisado_rh_por = request.user
+    ocorrencia.analisado_rh_em = timezone.now()
+    ocorrencia.motivo_recusa = motivo
+    ocorrencia.save()
+    notificacoes.advertencia_epi_decidida(ocorrencia)
+    messages.success(request, f'Advertência de {ocorrencia.funcionario.nome} recusada. Fica registrada só como ocorrência.')
+    return redirect('folha:alteracoes')
 
 
 @login_required
@@ -928,7 +975,7 @@ def recusar_advertencia_view(request, ocorrencia_id):
 
 
 # ---------- Termo de advertência (assinatura do colaborador) ----------
-# Mesmo ciclo da ficha de EPI: gerado na aprovação do gestor, o colaborador
+# Mesmo ciclo da ficha de EPI: gerado na confirmação do RH, o colaborador
 # baixa, assina e devolve em Meus Documentos, e quem opera o módulo valida.
 
 def _gerar_pdf_advertencia(ocorrencia):

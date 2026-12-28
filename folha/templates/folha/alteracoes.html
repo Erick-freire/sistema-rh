@@ -58,7 +58,7 @@
                         {% endif %}
                         <div class="espelho-ajuda">{{ a.funcionario.setor }}</div>
                     </td>
-                    <td>{{ a.descricao }}</td>
+                    <td>{{ a.descricao }}{% if a.arquivo %}<div><a href="{% url 'folha:ver_arquivo_da_alteracao' a.id %}" target="_blank" rel="noopener">{% icon 'eye' %} Ver atestado</a></div>{% endif %}</td>
                     <td>{{ a.valor_anterior|default:'em branco' }}</td>
                     <td><strong>{{ a.valor_novo|default:'em branco' }}</strong></td>
                     <td>{{ a.motivo|default:'—' }}</td>
@@ -82,6 +82,43 @@
     {% endif %}
 </div>
 
+{% if advertencias %}
+<div class="card" id="advertencias">
+    <div class="card__header"><span class="card__title">Advertências de EPI aprovadas pelos gestores ({{ advertencias|length }})</span></div>
+    <p class="espelho-ajuda" style="margin-bottom: 12px;">Confirmada, o colaborador perde a assiduidade e o vale-alimentação do mês do registro e recebe o termo para assinar. Recusada, fica só registrada.</p>
+    <div class="lista-cards">
+        {% for ocorrencia in advertencias %}
+        <div class="item-card" style="flex-direction: column; align-items: stretch; gap: 10px;">
+            <div>
+                <div class="item-card__titulo">{{ ocorrencia.funcionario.nome }}</div>
+                <div class="item-card__subtitulo">
+                    {{ ocorrencia.funcionario.setor }} · ocorrência em {{ ocorrencia.data_ocorrencia|date:'d/m/Y' }} · perda em {{ ocorrencia.mes_da_perda|date:'m/Y' }}
+                    · aprovada por {{ ocorrencia.decidido_por.usuario.funcionario.nome|default:'gestor' }} em {{ ocorrencia.decidido_em|date:'d/m/Y' }}
+                </div>
+            </div>
+            <div style="white-space: pre-line;">{% if ocorrencia.item_catalogo %}<strong>{{ ocorrencia.item_catalogo.nome }}</strong>: {% endif %}{{ ocorrencia.descricao }}</div>
+            {% if ocorrencia.foto %}<a href="{% url 'ver_foto_ocorrencia_epi' ocorrencia.id %}" target="_blank" rel="noopener">{% icon 'camera' %} Ver foto</a>{% endif %}
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-start;">
+                <form method="post" action="{% url 'confirmar_advertencia_epi' ocorrencia.id %}" style="margin: 0;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn-primario btn-sm" data-confirmar-titulo="Confirmar advertência"
+                            data-confirmar="Confirmar a advertência de {{ ocorrencia.funcionario.nome }}? A pessoa perde a assiduidade e o vale-alimentação de {{ ocorrencia.mes_da_perda|date:'m/Y' }}.">{% icon 'check-circle' %} Confirmar</button>
+                </form>
+                <details class="abono-dia">
+                    <summary class="btn-outline btn-sm">Recusar</summary>
+                    <form method="post" action="{% url 'recusar_advertencia_epi_rh' ocorrencia.id %}">
+                        {% csrf_token %}
+                        <input type="text" name="motivo_recusa" maxlength="500" required placeholder="Motivo da recusa" aria-label="Motivo da recusa">
+                        <button type="submit" class="btn-outline btn-sm">Recusar advertência</button>
+                    </form>
+                </details>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}
+
 {% if analisadas %}
 <div class="card">
     <div class="card__header"><span class="card__title">Analisadas recentemente</span></div>
@@ -94,7 +131,7 @@
                 {% for a in analisadas %}
                 <tr>
                     <td>{{ a.funcionario.nome }}</td>
-                    <td>{{ a.descricao }}</td>
+                    <td>{{ a.descricao }}{% if a.arquivo %}<div><a href="{% url 'folha:ver_arquivo_da_alteracao' a.id %}" target="_blank" rel="noopener">{% icon 'eye' %} Ver atestado</a></div>{% endif %}</td>
                     <td>{{ a.valor_anterior|default:'em branco' }}</td>
                     <td>{{ a.valor_novo|default:'em branco' }}</td>
                     <td>{{ a.quem }}</td>

@@ -41,7 +41,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
     {% if esp.linhas %}
     <p class="espelho-ajuda" style="margin-bottom: 10px;">
         {{ esp.linhas|length }} pessoa{{ esp.linhas|length|pluralize }}{% if esp.pendencias %} · <strong>{{ esp.pendencias }} com pendência</strong>{% endif %}.
-        Digite os horários (ex.: 0805 vira 08:05) e clique em {% if depende_do_rh %}Enviar ao RH, embaixo, para mandar{% else %}Salvar, embaixo, para gravar{% endif %} todo mundo de uma vez; "Abonar" lança um atestado só para este dia;
+        Digite os horários (ex.: 0805 vira 08:05) e clique em {% if depende_do_rh %}Enviar ao RH, embaixo, para mandar{% else %}Salvar, embaixo, para gravar{% endif %} todo mundo de uma vez; "Lançar atestado" abona só este dia e pede o arquivo do atestado;
         "Compensar em outro dia" registra a falta ou o atraso combinado para ser pago com as horas de outro dia.
     </p>
     <div class="table-responsive">
@@ -91,15 +91,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
                     {% endfor %}
                     <td>
                         {% if linha.pode_abonar %}
-                        <form method="post" action="{% url 'lancar_atestado' f.id %}" class="abono-dia">
-                            {% csrf_token %}
-                            <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
-                            <input type="hidden" name="data_inicio" value="{{ dia.data|date:'Y-m-d' }}">
-                            <input type="hidden" name="data_fim" value="{{ dia.data|date:'Y-m-d' }}">
-                            <button type="submit" class="btn-outline btn-sm"
-                                    data-confirmar="Lançar atestado em {{ dia.data|date:'d/m/Y' }} para {{ f.nome }}? O dia inteiro deixa de contar como falta."
-                                    data-confirmar-titulo="Lançar atestado">Lançar atestado</button>
-                        </form>
+                        {% include 'funcionarios/_lancar_atestado_dia.html' with funcionario=f data=dia.data enviados=linha.atestados_enviados %}
                         {% endif %}
                         {% if linha.pode_trocar %}
                         <details class="abono-dia">

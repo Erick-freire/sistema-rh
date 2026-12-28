@@ -1,24 +1,33 @@
 {% load rh_icons %}
 {% comment %}
-Atestados de `funcionario` e o formulário para lançar outro (só os dias: o dia
-não vira falta nem tira a assiduidade). As outras justificativas (curso,
+Atestados de `funcionario` e o formulário para lançar outro (os dias e o arquivo
+do documento, obrigatório: o dia não vira falta nem tira a assiduidade). As outras justificativas (curso,
 férias, afastamento...) são lançadas na aba Justificativas do fechamento. Espera
 `atestados` e `atestado_form`; com `proxima`, volta para essa URL depois de
-salvar (o espelho), senão para a ficha. Usado na ficha do funcionário e no
+salvar (o espelho), senão para a ficha. Com `abono_form` (só no espelho), mostra
+também "Abonar horas": horas de falta abonadas por um motivo que não é atestado. Usado na ficha do funcionário e no
 Espelho e cálculo.
 {% endcomment %}
 {% if atestados %}
     <ul style="font-size: 0.88rem; padding-left: 18px; margin-bottom: 14px;">
         {% for atestado in atestados %}
         <li>
-            {{ atestado.data_inicio|date:"d/m/Y" }} a {{ atestado.data_fim|date:"d/m/Y" }} — Atestado{% if atestado.minutos_abonados %} de comparecimento ({{ atestado.horas_abonadas_texto }} abonadas){% endif %}{% if atestado.motivo %} ({{ atestado.motivo }}){% endif %}
+            {% if atestado.abono_de_horas %}{{ atestado.data_inicio|date:"d/m/Y" }} — Horas abonadas ({{ atestado.horas_abonadas_texto }}): {{ atestado.motivo }}
+            {% else %}{{ atestado.data_inicio|date:"d/m/Y" }} a {{ atestado.data_fim|date:"d/m/Y" }} — Atestado{% if atestado.minutos_abonados %} de comparecimento ({{ atestado.horas_abonadas_texto }} abonadas){% endif %}{% if atestado.motivo %} ({{ atestado.motivo }}){% endif %}{% endif %}
+            {% if atestado.arquivo %}· <a href="{% url 'ver_atestado' atestado.id %}" target="_blank" rel="noopener">Ver arquivo</a>{% endif %}
             {% if atestado.lancado_por %}<span style="color: var(--color-text-muted);">· lançado por {{ atestado.lancado_por.usuario.funcionario.nome|default:atestado.lancado_por.username }}</span>{% endif %}
             <form method="post" action="{% url 'excluir_atestado' atestado.id %}" class="item-excluir">
                 {% csrf_token %}
                 {% if proxima %}<input type="hidden" name="proxima" value="{{ proxima }}">{% endif %}
+                {% if atestado.abono_de_horas %}
+                <button type="submit" class="btn-icone" title="Excluir abono de horas" aria-label="Excluir abono de horas de {{ atestado.data_inicio|date:'d/m/Y' }}"
+                        data-confirmar-titulo="Excluir abono de horas"
+                        data-confirmar="Excluir as {{ atestado.horas_abonadas_texto }} abonadas de {{ atestado.data_inicio|date:'d/m/Y' }}? Elas voltam a contar como falta.">{% icon 'trash' %}</button>
+                {% else %}
                 <button type="submit" class="btn-icone" title="Excluir atestado" aria-label="Excluir atestado de {{ atestado.data_inicio|date:'d/m/Y' }}"
                         data-confirmar-titulo="Excluir atestado"
                         data-confirmar="Excluir o atestado de {{ atestado.data_inicio|date:'d/m/Y' }} a {{ atestado.data_fim|date:'d/m/Y' }}? Esses dias voltam ao cálculo normal do ponto.">{% icon 'trash' %}</button>
+                {% endif %}
             </form>
         </li>
         {% endfor %}
@@ -28,9 +37,40 @@ Espelho e cálculo.
 {% endif %}
 
 <button type="button" class="btn-outline btn-sm" data-toggle-alvo="form-lancar-atestado" data-texto-alternativo="Cancelar">Lançar atestado</button>
+{% if abono_form %}
+<button type="button" class="btn-outline btn-sm" data-toggle-alvo="form-abonar-horas" data-texto-alternativo="Cancelar abono">Abonar horas</button>
+
+<div id="form-abonar-horas" style="display: none; margin-top: 14px;">
+    <form method="post" action="{% url 'abonar_horas' funcionario.id %}">
+        {% csrf_token %}
+        {% if proxima %}<input type="hidden" name="proxima" value="{{ proxima }}">{% endif %}
+        <div class="form-grid">
+            <div>
+                <label for="{{ abono_form.data.id_for_label }}">Dia</label>
+                {{ abono_form.data }}
+            </div>
+            <div>
+                <label for="{{ abono_form.horas.id_for_label }}">Horas a abonar</label>
+                {{ abono_form.horas }}
+            </div>
+            <div>
+                <label for="{{ abono_form.motivo.id_for_label }}">Motivo</label>
+                {{ abono_form.motivo }}
+            </div>
+        </div>
+        <button type="submit" class="btn-outline btn-sm" style="margin-top: 10px;">Salvar abono</button>
+    </form>
+    <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">
+        Para horas de falta justificadas por um motivo que não é atestado. O abono cobre só o que faltou no dia e não gera
+        hora extra. Em dia sem nenhuma batida, abone a jornada inteira: com menos que isso, continua Dia falta.
+        {% if depende_do_rh %}O abono só vale depois que o RH aprovar.{% endif %}
+        Se a folha do mês já foi calculada, recalcule o ponto da pessoa no fechamento.
+    </p>
+</div>
+{% endif %}
 
 <div id="form-lancar-atestado" style="display: none; margin-top: 14px;">
-    <form method="post" action="{% url 'lancar_atestado' funcionario.id %}">
+    <form method="post" action="{% url 'lancar_atestado' funcionario.id %}" enctype="multipart/form-data">
         {% csrf_token %}
         {% if proxima %}<input type="hidden" name="proxima" value="{{ proxima }}">{% endif %}
         <div class="form-grid">
@@ -45,6 +85,16 @@ Espelho e cálculo.
             <div>
                 <label for="{{ atestado_form.horas_abonadas.id_for_label }}">Horas abonadas (comparecimento)</label>
                 {{ atestado_form.horas_abonadas }}
+            </div>
+            {% if atestado_form.documento.field.queryset %}
+            <div>
+                <label for="{{ atestado_form.documento.id_for_label }}">Atestado enviado pelo colaborador</label>
+                {{ atestado_form.documento }}
+            </div>
+            {% endif %}
+            <div data-atestado-arquivo>
+                <label for="{{ atestado_form.arquivo.id_for_label }}">Arquivo do atestado (PDF, JPG ou PNG até 10 MB)</label>
+                {{ atestado_form.arquivo }}
             </div>
         </div>
         <button type="submit" class="btn-outline btn-sm" style="margin-top: 10px;">Salvar atestado</button>

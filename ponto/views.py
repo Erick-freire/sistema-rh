@@ -1,4 +1,5 @@
 import re
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 from functools import wraps
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -17,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from funcionarios import notificacoes
 from funcionarios.decorators import papel_required
-from funcionarios.forms import AtestadoForm
+from funcionarios.forms import AbonoHorasForm, AtestadoForm
 from funcionarios.models import Documento, MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.perfis import usuario_de
 from folha import aprovacao
@@ -624,7 +625,8 @@ def listar_calculo_view(request):
         'novo_horario_grade': novo_horario_grade,
         'atestados': atestados,
         'justificativas_do_periodo': justificativas_do_periodo,
-        'atestado_form': AtestadoForm(auto_id='atestado_%s'),  # a jornada também tem `data_inicio`
+        'atestado_form': AtestadoForm(auto_id='atestado_%s', funcionario=funcionario),  # a jornada também tem `data_inicio`
+        'abono_form': AbonoHorasForm(auto_id='abono_%s'),
         'troca_form': TrocaDeDiaForm(auto_id='troca_%s'),
         'numeros_dos_pares': numeros_dos_pares,
         'pode_alterar': bool(funcionario) and usuario.pode_alterar_ponto_e_folha_de(funcionario),
@@ -823,6 +825,14 @@ def _nome_de_quem_lancou(user):
 MAX_DIAS_ESPELHO_SETOR = 62
 
 
+def _atestados_enviados(pessoas):
+    """{funcionario_id: [atestados que a pessoa enviou e o RH validou]}, para reaproveitar em "Lançar atestado"."""
+    enviados = defaultdict(list)
+    for documento in Documento.atestados_validados(pessoas.values('id')):
+        enviados[documento.funcionario_id].append(documento)
+    return enviados
+
+
 def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
     """
     Batidas de um dia de todos do setor que batem ponto (os mesmos do PDF do
@@ -840,6 +850,7 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
     # Depois de um "Salvar" com erro, as caixas voltam com o que foi digitado.
     digitados = request.session.pop(_chave_digitados_setor(setor), {})
     mes_fechado = bool(_meses_fechados(dia, dia))
+    atestados_enviados = _atestados_enviados(pessoas)
     linhas = []
     for funcionario in pessoas:
         extras = _situacao_das_caixas(request, funcionario, aprovacao.pendentes_do_periodo(funcionario, dia, dia))
@@ -854,8 +865,9 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
             'cor': cor,
             # Abono por atestado só faz sentido em dia de trabalho ainda não abonado. No
             # dia da suspensão (justificativa que não abona) o atestado não valeria.
+            'atestados_enviados': atestados_enviados.get(funcionario.id, []),
             'pode_abonar': (
-                bool(resultado_dia['segundos_esperados']) and not resultado_dia['atestado']
+                not mes_fechado and bool(resultado_dia['segundos_esperados']) and not resultado_dia['atestado']
                 and not resultado_dia['justificativa']
             ),
             'pode_trocar': bool(resultado_dia['segundos_esperados']) and not resultado_dia['troca'],
@@ -1343,6 +1355,7 @@ def _pendencias_do_dia(request, dia, setor=None):
         .filter(id__in=pessoas.values('id')).values_list('id', flat=True)
     )
 
+    atestados_enviados = _atestados_enviados(pessoas)
     linhas = []
     for funcionario in pessoas:
         resultado_dia = _com_correcao(calcular_periodo(funcionario, dia, dia)['dias'][0], hoje)
@@ -1355,6 +1368,7 @@ def _pendencias_do_dia(request, dia, setor=None):
             'dia': resultado_dia,
             'tem_pedido': funcionario.id in com_pedido,
             'esperando_rh': esperando_rh.get(funcionario.id, []),
+            'atestados_enviados': atestados_enviados.get(funcionario.id, []),
             'pode_alterar': funcionario.id in alteraveis,
         })
     return linhas
@@ -1379,6 +1393,7 @@ def ajustes_diarios_view(request):
         'setores': setores,
         'setor': setor,
         'linhas': linhas,
+        'mes_fechado': bool(_meses_fechados(dia, dia)),
         'url_dia_anterior': f'?data={(dia - timedelta(days=1)).isoformat()}{parametros_setor}',
         'url_dia_seguinte': f'?data={(dia + timedelta(days=1)).isoformat()}{parametros_setor}' if dia < ontem else None,
         # O espelho do mês do dia, para quem quiser ver o contexto da pessoa.

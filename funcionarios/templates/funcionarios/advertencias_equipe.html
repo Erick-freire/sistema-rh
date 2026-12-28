@@ -13,8 +13,8 @@ dele em "Para aprovar" e as linhas dele no histórico, com a coluna Origem.
 {% endcomment %}
 <h1>Advertências da equipe</h1>
 <p style="color: var(--color-text-muted);">
-    Advertências dos colaboradores da sua equipe, que precisam da sua aprovação. Aprovada, o colaborador perde a
-    assiduidade e o vale-alimentação do mês em que ela foi registrada e recebe o termo de advertência para assinar;
+    Advertências dos colaboradores da sua equipe, que precisam da sua aprovação. O que você aprovar vai para o RH
+    confirmar. Confirmada, o colaborador perde a assiduidade e o vale-alimentação do mês em que ela foi registrada e recebe o termo de advertência para assinar;
     recusada, fica só registrada.
 </p>
 
@@ -48,7 +48,7 @@ dele em "Para aprovar" e as linhas dele no histórico, com a coluna Origem.
 
         <div style="display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start;">
             <form method="post" action="{% url 'aprovar_advertencia_epi' ocorrencia.id %}" style="margin: 0;"
-                  onsubmit="return confirm('Aprovar a advertência? {{ ocorrencia.funcionario.nome|escapejs }} perde a assiduidade e o vale-alimentação de {{ ocorrencia.mes_da_perda|date:'m/Y' }} e recebe o termo para assinar.');">
+                  onsubmit="return confirm('Aprovar a advertência? Se o RH confirmar, {{ ocorrencia.funcionario.nome|escapejs }} perde a assiduidade e o vale-alimentação de {{ ocorrencia.mes_da_perda|date:'m/Y' }} e recebe o termo para assinar.');">
                 {% csrf_token %}
                 <button type="submit" class="btn-primario btn-sm">{% icon 'check-circle' %} Aprovar advertência</button>
             </form>
@@ -88,8 +88,8 @@ dele em "Para aprovar" e as linhas dele no histórico, com a coluna Origem.
                 <td>EPI{% if ocorrencia.item_catalogo %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">{{ ocorrencia.item_catalogo.nome }}</div>{% endif %}</td>
                 <td style="white-space: pre-line;">{{ ocorrencia.descricao }}</td>
                 <td>
-                    <span class="badge-status badge-status--{% if ocorrencia.status_advertencia == 'aprovada' %}rejeitado{% else %}inativo{% endif %}">{{ ocorrencia.get_status_advertencia_display }}</span>
-                    {% if ocorrencia.decidido_por %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">por {{ ocorrencia.decidido_por.usuario.funcionario.nome|default:ocorrencia.decidido_por.username }} em {{ ocorrencia.decidido_em|date:"d/m/Y" }}</div>{% endif %}
+                    <span class="badge-status badge-status--{% if ocorrencia.status_advertencia == 'aprovada' %}rejeitado{% elif ocorrencia.status_advertencia == 'recusada' %}inativo{% else %}pendente{% endif %}">{{ ocorrencia.situacao_advertencia }}</span>
+                    {% if ocorrencia.decidido_por %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">gestor: {{ ocorrencia.decidido_por.usuario.funcionario.nome|default:ocorrencia.decidido_por.username }} em {{ ocorrencia.decidido_em|date:"d/m/Y" }}</div>{% endif %}
                     {% if ocorrencia.status_advertencia == 'recusada' and ocorrencia.motivo_recusa %}<div style="font-size: 0.8rem; color: var(--color-text-muted);">{{ ocorrencia.motivo_recusa }}</div>{% endif %}
                 </td>
                 <td>{% if ocorrencia.foto %}<a href="{% url 'ver_foto_ocorrencia_epi' ocorrencia.id %}" target="_blank" title="Ver foto">{% icon 'camera' %}</a>{% else %}—{% endif %}</td>

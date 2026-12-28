@@ -8,7 +8,7 @@ from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from datetime import date, datetime
@@ -41,6 +41,11 @@ def _dados_perfil(**kwargs):
     )
     dados.update(kwargs)
     return dados
+
+
+def _atestado_pdf():
+    """O arquivo que "Lançar atestado" exige desde 28/12/2026."""
+    return SimpleUploadedFile('atestado.pdf', b'%PDF-1.4 atestado', content_type='application/pdf')
 
 
 class PreCadastroFuncionarioFormTests(TestCase):
@@ -1013,35 +1018,35 @@ class EditarDadosFuncionarioViewTests(TestCase):
 
 class AtestadoFormTests(TestCase):
     def test_data_fim_antes_da_data_inicio_e_rejeitada(self):
-        form = AtestadoForm(data={'data_inicio': '2026-08-10', 'data_fim': '2026-08-05', 'motivo': ''})
+        form = AtestadoForm(data={'data_inicio': '2026-08-10', 'data_fim': '2026-08-05', 'motivo': ''}, files={'arquivo': _atestado_pdf()})
 
         self.assertFalse(form.is_valid())
 
     def test_periodo_valido_e_aceito(self):
-        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-10', 'motivo': 'Gripe'})
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-10', 'motivo': 'Gripe'}, files={'arquivo': _atestado_pdf()})
 
         self.assertTrue(form.is_valid())
 
     def test_horas_abonadas_viram_minutos_no_atestado(self):
-        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': '02:30'})
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': '02:30'}, files={'arquivo': _atestado_pdf()})
 
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.save(commit=False).minutos_abonados, 150)
 
     def test_sem_horas_abonadas_abona_o_dia_inteiro(self):
-        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': ''})
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': ''}, files={'arquivo': _atestado_pdf()})
 
         self.assertTrue(form.is_valid())
         self.assertIsNone(form.save(commit=False).minutos_abonados)
 
     def test_horas_abonadas_so_valem_para_um_dia(self):
-        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-06', 'horas_abonadas': '02:00'})
+        form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-06', 'horas_abonadas': '02:00'}, files={'arquivo': _atestado_pdf()})
 
         self.assertFalse(form.is_valid())
 
     def test_horas_abonadas_invalidas_sao_rejeitadas(self):
         for texto in ('2', 'abc', '02:75', '25:00'):
-            form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': texto})
+            form = AtestadoForm(data={'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'horas_abonadas': texto}, files={'arquivo': _atestado_pdf()})
             self.assertFalse(form.is_valid(), texto)
 
 
@@ -1112,6 +1117,7 @@ class EnviarAtestadoPeloPerfilTests(TestCase):
         self.assertEqual(self.client.get(reverse('enviar_atestado')).status_code, 405)
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class LancarAtestadoViewTests(TestCase):
     """RH/gestor registra um atestado (período de afastamento) pra um funcionário."""
 
@@ -1134,7 +1140,7 @@ class LancarAtestadoViewTests(TestCase):
         self.client.force_login(self.user_rh)
 
         response = self.client.post(reverse('lancar_atestado', args=[self.funcionario.id]), {
-            'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
+            'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
         })
 
         self.assertRedirects(response, reverse('detalhe_funcionario', args=[self.funcionario.id]))
@@ -1152,7 +1158,7 @@ class LancarAtestadoViewTests(TestCase):
 
         ficha = self.client.get(reverse('detalhe_funcionario', args=[self.funcionario.id]))
         self.client.post(reverse('lancar_atestado', args=[self.funcionario.id]), {
-            'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
+            'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
         })
 
         self.assertContains(ficha, 'R$ 2.500,00')
@@ -1166,7 +1172,7 @@ class LancarAtestadoViewTests(TestCase):
         self.client.force_login(self.user_colaborador)
 
         self.client.post(reverse('lancar_atestado', args=[self.funcionario.id]), {
-            'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
+            'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-05', 'data_fim': '2026-08-07', 'motivo': 'Gripe',
         })
 
         self.assertFalse(Atestado.objects.filter(funcionario=self.funcionario).exists())

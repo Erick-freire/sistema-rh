@@ -3,17 +3,19 @@ Regra de 28/12/2026: o gestor intermedeia os pedidos do colaborador ao RH, e o
 que o gestor muda no ponto e na folha só vale depois que o RH/DP aprova. O que
 o RH/DP altera é definitivo.
 """
+import re
 import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from funcionarios.models import Atestado, Documento, Funcionario, Setor, SolicitacaoFerias, Usuario
-from ponto.calculos import calcular_periodo
+from funcionarios.models import Atestado, Documento, Funcionario, Setor, SolicitacaoFerias, TipoDocumento, Usuario
+from ponto.calculos import calcular_periodo, situacao_do_dia
 from ponto.models import AjustePonto, FuncionarioJornada, Horario, TrocaDeDia
 
 from . import services
@@ -21,6 +23,11 @@ from .models import AlteracaoCelula, AlteracaoGestor, Fechamento
 from .tests import AGOSTO, BaseFolhaTestCase, _bater
 
 TERCA = date(2026, 8, 4)
+
+
+def _atestado_pdf():
+    """O arquivo que "Lançar atestado" exige desde 28/12/2026."""
+    return SimpleUploadedFile('atestado.pdf', b'%PDF-1.4 atestado', content_type='application/pdf')
 
 
 class BaseAprovacao(BaseFolhaTestCase):
@@ -285,6 +292,7 @@ class FolhaDoGestorTests(BaseAprovacao):
         self.assertEqual(self.client.get(reverse('folha:alteracoes')).context['pendentes'], [])
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PontoDoGestorTests(BaseAprovacao):
     def _batidas(self, dia):
         return [f'{timezone.localtime(e.momento):%H:%M}' for e in calcular_periodo(self.ana, dia, dia)['dias'][0]['marcacoes']]
@@ -356,7 +364,7 @@ class PontoDoGestorTests(BaseAprovacao):
         self.assertEqual(self._batidas(TERCA), ['08:00'])
 
     def test_atestado_compensacao_e_jornada_esperam_o_rh(self):
-        self._post(self.gil, 'lancar_atestado', [self.ana.id], {'data_inicio': '2026-08-05', 'data_fim': '2026-08-06'})
+        self._post(self.gil, 'lancar_atestado', [self.ana.id], {'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-05', 'data_fim': '2026-08-06'})
         self._post(self.gil, 'ponto:lancar_troca_de_dia', [self.ana.id], {'data_falta': '2026-08-07', 'data_compensacao': '2026-08-08'})
         novo = Horario.objects.create(numero=7002, nome='Novo')
         self._post(self.gil, 'ponto:atribuir_jornada', [self.ana.id], {'data_inicio': '2026-08-10', 'horario': novo.id})
@@ -376,7 +384,7 @@ class PontoDoGestorTests(BaseAprovacao):
         self.assertEqual((Atestado.objects.count(), TrocaDeDia.objects.count()), (0, 0))
 
     def test_atestado_e_compensacao_do_rh_o_gestor_nao_exclui(self):
-        self._post(self.rh, 'lancar_atestado', [self.ana.id], {'data_inicio': '2026-08-05', 'data_fim': '2026-08-06'})
+        self._post(self.rh, 'lancar_atestado', [self.ana.id], {'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-05', 'data_fim': '2026-08-06'})
         self._post(self.rh, 'ponto:lancar_troca_de_dia', [self.ana.id], {'data_falta': '2026-08-07', 'data_compensacao': '2026-08-08'})
         self._post(self.gil, 'excluir_atestado', [Atestado.objects.get().id])
         self._post(self.gil, 'ponto:excluir_troca_de_dia', [TrocaDeDia.objects.get().id])
@@ -450,3 +458,287 @@ class AtestadoPassaPeloGestorTests(BaseAprovacao):
     def test_sem_gestor_vai_direto_ao_rh(self):
         Usuario.objects.filter(user=self.gil).update(papel='colaborador')
         self.assertEqual(self._enviar().status, 'pendente')
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class AtestadoComArquivoTests(BaseAprovacao):
+    """Pedido de 28/12/2026: "Lançar atestado" exige o arquivo do documento, para o RH e para o gestor."""
+
+    DIAS = {'data_inicio': '2026-08-05', 'data_fim': '2026-08-06'}
+
+    def _ver(self, user, nome, id_):
+        self.client.force_login(user)
+        resposta = self.client.get(reverse(nome, args=[id_]))
+        conteudo = b''.join(resposta.streaming_content) if resposta.streaming else b''
+        return resposta.status_code, conteudo
+
+    def test_sem_arquivo_ou_com_arquivo_invalido_nao_lanca(self):
+        falso = SimpleUploadedFile('atestado.pdf', b'<html>', content_type='application/pdf')
+        for user in (self.rh, self.dp, self.gil):
+            resposta = self._post(user, 'lancar_atestado', [self.ana.id], self.DIAS)
+            self.assertContains(resposta, 'Anexe o arquivo do atestado.')
+            falso.seek(0)
+            self._post(user, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'arquivo': falso})
+        self.assertFalse(Atestado.objects.exists() or AlteracaoGestor.objects.exists())
+
+    def test_do_rh_fica_no_atestado_e_so_quem_pode_abre(self):
+        self._post(self.rh, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'arquivo': _atestado_pdf()})
+        atestado = Atestado.objects.get()
+        url = reverse('ver_atestado', args=[atestado.id])
+        self.client.force_login(self.rh)
+        self.assertContains(self.client.get(reverse('detalhe_funcionario', args=[self.ana.id])), url)
+        for user in (self.rh, self.dp, self.gil, self.user_ana):
+            self.assertEqual(self._ver(user, 'ver_atestado', atestado.id), (200, b'%PDF-1.4 atestado'))
+        outro_setor = Setor.objects.create(nome='Outro')
+        for papel, matricula in (('gestor', '2031'), ('colaborador', '2032')):
+            de_fora = self._pessoa('Fora', matricula, outro_setor, papel)
+            self.assertEqual(self._ver(de_fora, 'ver_atestado', atestado.id), (302, b''))
+
+    def test_do_gestor_o_rh_abre_antes_de_aprovar_e_passa_para_o_atestado(self):
+        self._post(self.gil, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'arquivo': _atestado_pdf()})
+        alteracao = self._pendente()
+        url = reverse('folha:ver_arquivo_da_alteracao', args=[alteracao.id])
+        for user in (self.rh, self.gil):
+            self.client.force_login(user)
+            self.assertContains(self.client.get(reverse('folha:alteracoes')), url)
+            self.assertEqual(self._ver(user, 'folha:ver_arquivo_da_alteracao', alteracao.id), (200, b'%PDF-1.4 atestado'))
+        outro = self._pessoa('Olga', '2009', self.setor, 'gestor')
+        self.assertEqual(self._ver(outro, 'folha:ver_arquivo_da_alteracao', alteracao.id)[0], 404)
+        self.assertEqual(self._ver(self.user_ana, 'folha:ver_arquivo_da_alteracao', alteracao.id)[0], 302)
+
+        self._aprovar(alteracao)
+
+        self.assertEqual(self._ver(self.rh, 'ver_atestado', Atestado.objects.get().id), (200, b'%PDF-1.4 atestado'))
+
+    def test_as_quatro_telas_pedem_o_arquivo(self):
+        espelho = reverse('ponto:listar_calculo')
+        periodo = 'data_inicio=2026-08-03&data_fim=2026-08-07'
+        urls = [
+            reverse('detalhe_funcionario', args=[self.ana.id]),
+            f'{espelho}?funcionario={self.ana.id}&{periodo}',
+            f'{espelho}?filtro=setor&setor={self.setor.id}&{periodo}&dia=2026-08-05',
+            reverse('ponto:ajustes_diarios') + '?data=2026-08-05',
+        ]
+        for user in (self.rh, self.gil):
+            self.client.force_login(user)
+            for url in urls:
+                with self.subTest(url=url, papel=user.usuario.papel):
+                    html = self.client.get(url).content.decode()
+                    form = html.split(f'action="{reverse("lancar_atestado", args=[self.ana.id])}"')[1].split('</form>')[0]
+                    self.assertIn('enctype="multipart/form-data"', form)
+                    campo = re.search(r'<input type="file"[^>]*>', form).group()
+                    self.assertIn('name="arquivo"', campo)
+                    self.assertIn('required', campo)
+
+    def test_atestado_antigo_sem_arquivo_continua_valendo(self):
+        antigo = Atestado.objects.create(funcionario=self.ana, data_inicio=date(2026, 8, 5), data_fim=date(2026, 8, 5))
+        self.client.force_login(self.rh)
+        ficha = self.client.get(reverse('detalhe_funcionario', args=[self.ana.id]))
+        self.assertContains(ficha, '05/08/2026 a 05/08/2026')
+        self.assertNotContains(ficha, reverse('ver_atestado', args=[antigo.id]))
+        self.assertEqual(self._ver(self.rh, 'ver_atestado', antigo.id)[0], 404)
+
+    # ----- reaproveitar o que o colaborador enviou -----
+
+    def _enviado(self, funcionario, status='aprovado', dia=date(2026, 8, 5)):
+        tipo, _ = TipoDocumento.objects.get_or_create(nome=TipoDocumento.NOME_ATESTADO, defaults={'permite_varios': True})
+        return Documento.objects.create(
+            funcionario=funcionario, tipo_documento=tipo, arquivo=_atestado_pdf(), status=status, data_referencia=dia,
+        )
+
+    def test_usa_o_atestado_que_o_rh_validou_no_lugar_de_anexar(self):
+        documento = self._enviado(self.ana)
+        self._post(self.rh, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'documento': documento.id})
+        self.assertEqual(Atestado.objects.get().arquivo.name, documento.arquivo.name)
+        Atestado.objects.all().delete()
+
+        self._post(self.gil, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'documento': documento.id})
+        alteracao = self._pendente()
+        self.assertEqual(self._ver(self.rh, 'folha:ver_arquivo_da_alteracao', alteracao.id), (200, b'%PDF-1.4 atestado'))
+        self._aprovar(alteracao)
+        self.assertEqual(Atestado.objects.get().arquivo.name, documento.arquivo.name)
+
+    def test_nao_usa_atestado_sem_validacao_nem_de_outra_pessoa(self):
+        davi = self._pessoa('Davi', '2040', self.setor, 'colaborador').usuario.funcionario
+        recusados = [self._enviado(self.ana, status) for status in ('pendente_gestor', 'pendente', 'rejeitado')]
+        for documento in [*recusados, self._enviado(davi)]:
+            with self.subTest(status=documento.status):
+                resposta = self._post(self.rh, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'documento': documento.id})
+                self.assertContains(resposta, 'não está validado pelo RH')
+        self.assertFalse(Atestado.objects.exists())
+
+    def test_telas_oferecem_o_enviado_e_ja_marcam_o_do_dia(self):
+        do_dia, outro = self._enviado(self.ana), self._enviado(self.ana, dia=date(2026, 8, 3))
+        self._enviado(self.ana, 'pendente')
+        espelho = reverse('ponto:listar_calculo')
+        periodo = 'data_inicio=2026-08-03&data_fim=2026-08-07'
+        for url, marcado in (
+            (reverse('detalhe_funcionario', args=[self.ana.id]), ''),
+            (f'{espelho}?funcionario={self.ana.id}&{periodo}', ''),
+            (f'{espelho}?filtro=setor&setor={self.setor.id}&{periodo}&dia=2026-08-05', str(do_dia.id)),
+            (reverse('ponto:ajustes_diarios') + '?data=2026-08-05', str(do_dia.id)),
+        ):
+            with self.subTest(url=url):
+                self.client.force_login(self.gil)
+                html = self.client.get(url).content.decode()
+                select = re.search(r'<select name="documento".*?</select>', html, re.S).group()
+                self.assertEqual(re.findall(r'value="(\d*)"', select), ['', str(do_dia.id), str(outro.id)])
+                self.assertEqual(''.join(re.findall(r'value="(\d+)" selected', select)), marcado)
+
+    # ----- folha fechada -----
+
+    def test_mes_fechado_nao_aceita_atestado_nem_a_aprovacao_dele(self):
+        self._post(self.gil, 'lancar_atestado', [self.ana.id], {**self.DIAS, 'arquivo': _atestado_pdf()})
+        alteracao = self._pendente()
+        fechamento = Fechamento.objects.create(competencia=AGOSTO, status='fechado')
+        self._aprovar(alteracao)
+        # O período de julho a agosto também toca o mês fechado.
+        for user in (self.rh, self.dp, self.gil):
+            for dias in (self.DIAS, {'data_inicio': '2026-07-31', 'data_fim': '2026-08-01'}):
+                resposta = self._post(user, 'lancar_atestado', [self.ana.id], {**dias, 'arquivo': _atestado_pdf()})
+                self.assertContains(resposta, 'já foi fechada')
+        self.assertFalse(Atestado.objects.exists())
+        self.assertEqual(self._pendente(), alteracao)
+        self.client.force_login(self.rh)
+        acao = reverse('lancar_atestado', args=[self.ana.id])
+        self.assertNotContains(self.client.get(reverse('ponto:ajustes_diarios') + '?data=2026-08-05'), acao)
+        setor = reverse('ponto:listar_calculo') + f'?filtro=setor&setor={self.setor.id}&data_inicio=2026-08-05&data_fim=2026-08-05'
+        self.assertNotContains(self.client.get(setor), acao)
+
+        services.reabrir(fechamento)
+        self._aprovar(alteracao)
+        self.assertTrue(Atestado.objects.exists())
+
+
+class AbonarHorasTests(BaseAprovacao):
+    """Pedido de 28/12/2026: "Abonar horas" no Espelho e cálculo, por um motivo que não é atestado."""
+
+    DADOS = {'data': '2026-08-05', 'horas': '02:00', 'motivo': 'Reunião na escola do filho'}
+    DIA = date(2026, 8, 5)
+
+    def _dia(self):
+        return calcular_periodo(Funcionario.objects.get(id=self.ana.id), self.DIA, self.DIA)['dias'][0]
+
+    def _abonar(self, user, **dados):
+        return self._post(user, 'abonar_horas', [self.ana.id], {**self.DADOS, **dados})
+
+    def test_rh_abona_na_hora_e_so_o_que_faltou(self):
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00', '13:00', '16:00')
+        self.assertEqual(self._dia()['segundos_falta_dia'], 3600)
+
+        self.assertContains(self._abonar(self.rh), '02:00 abonadas para')
+
+        dia = self._dia()
+        self.assertEqual((dia['segundos_falta_dia'], dia['saldo_segundos'], dia['segundos_extra_50_dia']), (0, 0, 0))
+        self.assertEqual((dia['abono_horas_segundos'], dia['abono_horas_motivo']), (3600, self.DADOS['motivo']))
+        self.assertEqual(dia['segundos_normais'], 7 * 3600)
+
+    def test_abono_menor_que_a_falta_deixa_o_resto(self):
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00')
+        self._abonar(self.rh)
+        self._abonar(self.dp, horas='01:00', motivo='Banco')
+        dia = self._dia()
+        self.assertEqual((dia['segundos_falta_dia'], dia['abono_horas_segundos']), (3600, 3 * 3600))
+        self.assertEqual(dia['abono_horas_motivo'], 'Reunião na escola do filho; Banco')
+
+    def test_quem_fez_extra_nao_perde_nem_ganha(self):
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00', '13:00', '19:00')
+        self._abonar(self.rh)
+        dia = self._dia()
+        self.assertEqual((dia['segundos_extra_50_dia'], dia['abono_horas_segundos']), (2 * 3600, 0))
+
+    def test_dia_sem_batida_so_deixa_de_ser_falta_com_a_jornada_inteira(self):
+        self._abonar(self.rh)
+        self.assertTrue(self._dia()['dia_falta'])
+        self._abonar(self.rh, horas='06:00')
+        dia = self._dia()
+        self.assertFalse(dia['dia_falta'] or dia['atestado'])
+        self.assertEqual(situacao_do_dia(dia, date(2026, 8, 20))[0], 'Horas abonadas')
+        self.assertFalse(
+            calcular_periodo(Funcionario.objects.get(id=self.ana.id), self.DIA, self.DIA)['totais']['perdeu_assiduidade']
+        )
+
+    def test_dados_invalidos_nao_abonam(self):
+        casos = (
+            ({'motivo': '  '}, 'Informe o motivo do abono.'), ({'horas': ''}, 'Informe as horas a abonar.'),
+            ({'horas': '00:00'}, 'maiores que 00:00'), ({'horas': '2h'}, 'como HH:MM'), ({'horas': '25:00'}, 'passar de 24:00'),
+            ({'data': ''}, 'Informe o dia.'),
+        )
+        for user in (self.rh, self.gil):
+            for dados, erro in casos:
+                with self.subTest(dados=dados):
+                    self.assertContains(self._abonar(user, **dados), erro)
+        self.assertFalse(Atestado.objects.exists() or AlteracaoGestor.objects.exists())
+
+    def test_do_gestor_so_vale_depois_do_rh_e_nao_mexe_no_atestado_pendente(self):
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00', '13:00', '15:00')
+        self._post(self.gil, 'lancar_atestado', [self.ana.id], {
+            'data_inicio': '2026-08-05', 'data_fim': '2026-08-05', 'arquivo': _atestado_pdf(),
+        })
+        self._abonar(self.gil)
+        self.assertEqual(AlteracaoGestor.objects.filter(status='pendente').count(), 2)
+        self.assertFalse(Atestado.objects.exists())
+        self.client.force_login(self.rh)
+        self.assertContains(self.client.get(reverse('folha:alteracoes')), self.DADOS['motivo'])
+
+        self._aprovar(AlteracaoGestor.objects.get(tipo='horas_abonar'))
+
+        abono = Atestado.objects.get()
+        self.assertEqual(
+            (abono.abono_de_horas, abono.minutos_abonados, abono.motivo, abono.lancado_por),
+            (True, 120, self.DADOS['motivo'], self.gil),
+        )
+        self.assertEqual(self._dia()['segundos_falta_dia'], 0)
+
+    def test_o_do_rh_passa_por_cima_do_pendente_do_gestor(self):
+        self._abonar(self.gil, horas='01:00')
+        self._abonar(self.rh)
+        self.assertEqual(AlteracaoGestor.objects.get().status, 'superada')
+        self.assertEqual(Atestado.objects.get().minutos_abonados, 120)
+
+    def test_excluir_gestor_pede_rh_e_o_do_rh_fica_travado(self):
+        self._abonar(self.rh)
+        abono = Atestado.objects.get()
+        self.assertContains(self._post(self.gil, 'excluir_atestado', [abono.id]), 'Abono de horas lançado pelo RH')
+        Atestado.objects.update(lancado_por=self.gil)
+        self._post(self.gil, 'excluir_atestado', [abono.id])
+        self.assertEqual(self._pendente().tipo, 'horas_excluir')
+        self.assertTrue(Atestado.objects.exists())
+        self._aprovar(self._pendente())
+        self.assertFalse(Atestado.objects.exists())
+
+    def test_mes_fechado_e_quem_nao_e_da_equipe_ficam_de_fora(self):
+        de_fora = self._pessoa('Fora', '2041', Setor.objects.create(nome='Outro'), 'gestor')
+        for user in (de_fora, self.user_ana):
+            self._abonar(user)
+        fechamento = self._abrir_calculado()
+        self._abonar(self.gil)
+        pendente = self._pendente()
+        type(fechamento).objects.filter(id=fechamento.id).update(status='fechado')
+        for user in (self.rh, self.gil):
+            self._abonar(user, motivo='Outro')
+        self._aprovar(pendente)
+        self.assertFalse(Atestado.objects.exists())
+        self.assertEqual(AlteracaoGestor.objects.count(), 1)
+
+    def test_botao_so_no_espelho_e_lista_nao_chama_de_atestado(self):
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00', '13:00', '15:00')
+        self._abonar(self.rh)
+        url = reverse('abonar_horas', args=[self.ana.id])
+        espelho = reverse('ponto:listar_calculo') + f'?funcionario={self.ana.id}&data_inicio=2026-08-03&data_fim=2026-08-07'
+        for user in (self.rh, self.gil):
+            self.client.force_login(user)
+            resposta = self.client.get(espelho)
+            self.assertContains(resposta, url)
+            self.assertContains(resposta, 'Horas abonadas (02:00): Reunião na escola do filho')
+            self.assertContains(resposta, 'Abono: 02:00')
+            self.assertNotContains(self.client.get(reverse('detalhe_funcionario', args=[self.ana.id])), url)
+
+    def test_nao_conta_na_coluna_de_atestados_da_folha_e_sai_no_pdf_como_abono(self):
+        from folha.services import _dias_de_atestado
+        from ponto.espelho_pdf import _observacao
+
+        _bater(self.ana, self.equipamento, self.DIA, '08:00', '12:00', '13:00', '15:00')
+        self._abonar(self.rh)
+        self.assertEqual(_dias_de_atestado(self.ana, self.DIA, self.DIA), 0)
+        self.assertEqual(_observacao(self._dia()), 'Abono 02:00')

@@ -162,7 +162,7 @@
                             {% endif %}
                         </div>
                         {% if ocorrencia.tipo == 'advertencia' %}
-                        <span class="badge-status badge-status--{% if ocorrencia.status_advertencia == 'aprovada' %}rejeitado{% elif ocorrencia.status_advertencia == 'recusada' %}inativo{% else %}pendente{% endif %}">{{ ocorrencia.get_status_advertencia_display }}</span>
+                        <span class="badge-status badge-status--{% if ocorrencia.status_advertencia == 'aprovada' %}rejeitado{% elif ocorrencia.status_advertencia == 'recusada' %}inativo{% else %}pendente{% endif %}">{{ ocorrencia.situacao_advertencia }}</span>
                         {% else %}
                         <span class="badge-status badge-status--inativo">Aviso</span>
                         {% endif %}

@@ -13,6 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from funcionarios.arquivos import resposta_de_arquivo
 from funcionarios.decorators import papel_required
 from funcionarios.models import MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.utils import formatar_moeda
@@ -264,8 +265,8 @@ def _total_a_aprovar(request, fechamento):
     """Quantas alterações de gestores esperam o RH neste fechamento; para o gestor, só as dele."""
     alteracoes, _ = aprovacao.pendentes_do_fechamento(fechamento)
     if aprovacao.precisa_do_rh(request.user):
-        alteracoes = alteracoes.filter(solicitado_por=request.user)
-    return alteracoes.count()
+        return alteracoes.filter(solicitado_por=request.user).count()
+    return alteracoes.count() + aprovacao.advertencias_a_confirmar(fechamento).count()
 
 
 @login_required
@@ -423,18 +424,21 @@ def fechar_fechamento_view(request, fechamento_id):
     if fechamento.aberto:
         # Nada que um gestor mandou pode ficar sem resposta: depois de fechado, não daria mais para aplicar.
         alteracoes, pedidos = aprovacao.pendentes_do_fechamento(fechamento)
-        if alteracoes.exists() or pedidos.exists():
+        advertencias = aprovacao.advertencias_a_confirmar(fechamento)
+        if alteracoes.exists() or pedidos.exists() or advertencias.exists():
             partes = []
             if alteracoes.exists():
                 partes.append(f'{alteracoes.count()} alteração(ões) de gestores')
             if pedidos.exists():
                 partes.append(f'{pedidos.count()} correção(ões) de ponto já aprovadas pelo gestor')
+            if advertencias.exists():
+                partes.append(f'{advertencias.count()} advertência(s) de EPI aprovada(s) pelo gestor')
             messages.error(
                 request,
-                f'Não dá para fechar {fechamento.competencia_extenso}: {" e ".join(partes)} esperando o RH. '
+                f'Não dá para fechar {fechamento.competencia_extenso}: {", ".join(partes)} esperando o RH. '
                 'Aprove ou rejeite antes.',
             )
-            return redirect('folha:alteracoes' if alteracoes.exists() else 'ponto:ajustes_pendentes')
+            return redirect('folha:alteracoes' if alteracoes.exists() or advertencias.exists() else 'ponto:ajustes_pendentes')
         services.fechar(fechamento, request.user)
         messages.success(request, f'Fechamento de {fechamento.competencia_extenso} fechado. Os valores estão travados.')
         com_o_gestor = aprovacao.pedidos_com_o_gestor(fechamento).count()
@@ -489,7 +493,20 @@ def alteracoes_view(request):
         'pendentes': pendentes,
         'analisadas': analisadas,
         'pode_aprovar': not para_gestor,
+        'advertencias': [] if para_gestor else aprovacao.advertencias_a_confirmar().select_related(
+            'funcionario__setor', 'item_catalogo', 'decidido_por__usuario__funcionario',
+        ).order_by('criado_em'),
     })
+
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+def ver_arquivo_da_alteracao_view(request, alteracao_id):
+    """O atestado que o gestor anexou: o RH/DP confere antes de aprovar; o gestor vê só o que ele mandou."""
+    alteracoes = AlteracaoGestor.objects.exclude(arquivo='')
+    if aprovacao.precisa_do_rh(request.user):
+        alteracoes = alteracoes.filter(solicitado_por=request.user)
+    return resposta_de_arquivo(get_object_or_404(alteracoes, id=alteracao_id).arquivo)
 
 
 @login_required

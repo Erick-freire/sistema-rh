@@ -1,3 +1,4 @@
+import tempfile
 import threading
 from datetime import date, time, datetime, timedelta
 from decimal import Decimal
@@ -5,9 +6,10 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.contrib.messages import get_messages
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import connection
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -41,6 +43,11 @@ def _criar_equipamento(**kwargs):
     defaults = dict(nome='Relógio Portaria', ip='192.168.1.50', porta=443, usuario_admin='admin', senha_admin='admin')
     defaults.update(kwargs)
     return Equipamento.objects.create(**defaults)
+
+
+def _atestado_pdf():
+    """O arquivo que "Lançar atestado" exige desde 28/12/2026."""
+    return SimpleUploadedFile('atestado.pdf', b'%PDF-1.4 atestado', content_type='application/pdf')
 
 
 class SincronizacaoAutomaticaTests(TestCase):
@@ -2217,6 +2224,7 @@ class EspelhoCalculoViewTests(TestCase):
         self.assertNotContains(resposta, 'A descontar:')
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class EspelhoSetorPorDiaTests(TestCase):
     """Setor escolhido na tela: um dia por vez, as batidas de todos do setor, para o RH ajustar."""
 
@@ -2298,7 +2306,7 @@ class EspelhoSetorPorDiaTests(TestCase):
         proxima = reverse('ponto:listar_calculo') + f'?filtro=setor&setor={self.producao.id}&dia=2026-08-04'
 
         resposta = self.client.post(reverse('lancar_atestado', args=[self.beto.id]), {
-            'data_inicio': '2026-08-04', 'data_fim': '2026-08-04', 'motivo': '', 'proxima': proxima,
+            'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-04', 'data_fim': '2026-08-04', 'motivo': '', 'proxima': proxima,
         })
 
         self.assertRedirects(resposta, proxima, fetch_redirect_response=False)
@@ -2599,6 +2607,7 @@ class AjustesPendentesViewTests(TestCase):
         self.assertRedirects(resposta, reverse('dashboard'))
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class AjustesDiariosViewTests(TestCase):
     """Sub-aba Ajustes diários: quem ficou com o ponto a corrigir no dia escolhido."""
 
@@ -2669,7 +2678,7 @@ class AjustesDiariosViewTests(TestCase):
         self.assertNotContains(self.client.get(url), 'name="tipo_justificativa"')
 
         resposta = self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
-            'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(), 'proxima': url,
+            'arquivo': _atestado_pdf(), 'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(), 'proxima': url,
         })
 
         self.assertRedirects(resposta, url, fetch_redirect_response=False)
@@ -2679,7 +2688,7 @@ class AjustesDiariosViewTests(TestCase):
     def test_tipo_e_motivo_enviados_sao_ignorados(self):
         # O lançamento é só atestado: curso, férias... vão para as Justificativas do fechamento.
         self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
-            'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(),
+            'arquivo': _atestado_pdf(), 'data_inicio': self.SEGUNDA.isoformat(), 'data_fim': self.SEGUNDA.isoformat(),
             'tipo_justificativa': 'Curso', 'motivo': 'NR-35',
         })
 
@@ -2690,7 +2699,7 @@ class AjustesDiariosViewTests(TestCase):
 
         espelho = self.client.get(url)
         self.client.post(reverse('lancar_atestado', args=[self.davi.id]), {
-            'data_inicio': '2026-08-04', 'data_fim': '2026-08-05', 'proxima': url,
+            'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-04', 'data_fim': '2026-08-05', 'proxima': url,
         })
 
         self.assertContains(espelho, 'Lançar atestado')
@@ -2784,6 +2793,7 @@ def _rh_aprova_alteracoes(teste):
     return rh
 
 
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class GestorOperaPontoDaEquipeTests(TestCase):
     """O gestor corrige o ponto e analisa os pedidos de ajuste como o RH, mas só da equipe dele."""
 
@@ -2947,7 +2957,7 @@ class GestorOperaPontoDaEquipeTests(TestCase):
 
         resposta = self.client.post(
             reverse('lancar_atestado', args=[self.bia.id]),
-            {'data_inicio': '2026-08-04', 'data_fim': '2026-08-04', 'motivo': 'Consulta', 'proxima': url},
+            {'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-04', 'data_fim': '2026-08-04', 'motivo': 'Consulta', 'proxima': url},
         )
 
         self.assertRedirects(resposta, url, fetch_redirect_response=False)
@@ -2963,7 +2973,7 @@ class GestorOperaPontoDaEquipeTests(TestCase):
 
     def test_gestor_nao_lanca_atestado_de_quem_e_de_fora(self):
         resposta = self.client.post(
-            reverse('lancar_atestado', args=[self.de_fora.id]), {'data_inicio': '2026-08-04', 'data_fim': '2026-08-04'},
+            reverse('lancar_atestado', args=[self.de_fora.id]), {'arquivo': _atestado_pdf(), 'data_inicio': '2026-08-04', 'data_fim': '2026-08-04'},
         )
 
         self.assertRedirects(resposta, reverse('dashboard'), fetch_redirect_response=False)

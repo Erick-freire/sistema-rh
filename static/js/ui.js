@@ -340,4 +340,15 @@ document.addEventListener('DOMContentLoaded', function () {
         atualizar();
     });
 
+    // "Lançar atestado": com um atestado já enviado pelo colaborador escolhido, não precisa anexar outro.
+    document.querySelectorAll('[data-atestado-enviado]').forEach(function (escolha) {
+        var bloco = escolha.closest('form').querySelector('[data-atestado-arquivo]');
+        var arquivo = bloco.querySelector('input[type="file"]');
+        function atualizar() {
+            bloco.hidden = arquivo.disabled = !!escolha.value;
+        }
+        escolha.addEventListener('change', atualizar);
+        atualizar();
+    });
+
 });

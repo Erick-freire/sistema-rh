@@ -8,8 +8,8 @@ from .models import (
 
 @admin.register(Atestado)
 class AtestadoAdmin(admin.ModelAdmin):
-    list_display = ('funcionario', 'data_inicio', 'data_fim', 'motivo', 'lancado_por')
-    list_filter = ('data_inicio',)
+    list_display = ('funcionario', 'data_inicio', 'data_fim', 'motivo', 'abono_de_horas', 'lancado_por')
+    list_filter = ('data_inicio', 'abono_de_horas')
     search_fields = ('funcionario__nome',)
 
 

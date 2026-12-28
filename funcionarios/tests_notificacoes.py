@@ -384,7 +384,7 @@ class OcorrenciaEpiPushTests(BasePush):
         self._registrar('aviso')
         self.assertEqual(sorted(self._destinatarios()), sorted([self.gestor.username, self.colaborador.username]))
 
-    def test_advertencia_vai_so_para_o_gestor_e_aprovada_avisa_colaborador(self):
+    def test_advertencia_vai_ao_gestor_depois_ao_rh_e_so_confirmada_avisa_colaborador(self):
         ocorrencia = self._registrar('advertencia')
         self.assertEqual(self._destinatarios(), [self.gestor.username])
         self.assertEqual(self._payloads()[0]['url'], reverse('advertencias_equipe'))
@@ -393,7 +393,14 @@ class OcorrenciaEpiPushTests(BasePush):
         self.client.force_login(self.gestor)
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(reverse('aprovar_advertencia_epi', args=[ocorrencia.id]))
-        self.assertEqual(sorted(self._destinatarios()), sorted([self.colaborador.username, self.rh.username]))
+        self.assertEqual(self._destinatarios(), [self.rh.username])
+        self.assertEqual(self._payloads()[0]['url'], reverse('folha:alteracoes') + '#advertencias')
+
+        self.webpush.reset_mock()
+        self.client.force_login(self.rh)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse('confirmar_advertencia_epi', args=[ocorrencia.id]))
+        self.assertEqual(sorted(self._destinatarios()), sorted([self.colaborador.username, self.gestor.username]))
         corpo_colaborador = next(p['corpo'] for p in self._payloads() if p['titulo'] == 'Você recebeu uma advertência')
         self.assertIn('assiduidade e o vale-alimentação', corpo_colaborador)
 

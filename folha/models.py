@@ -211,6 +211,8 @@ class AlteracaoGestor(models.Model):
         ('batida', 'Batida'),
         ('atestado_lancar', 'Atestado'),
         ('atestado_excluir', 'Atestado: excluir'),
+        ('horas_abonar', 'Horas abonadas'),
+        ('horas_excluir', 'Horas abonadas: excluir'),
         ('troca_lancar', 'Compensação'),
         ('troca_excluir', 'Compensação: excluir'),
         ('jornada', 'Jornada'),
@@ -231,6 +233,8 @@ class AlteracaoGestor(models.Model):
     valor_novo = models.CharField(max_length=200, blank=True)
     motivo = models.CharField(max_length=500, blank=True)
     dados = models.JSONField(default=dict, blank=True)
+    # Atestado: o documento que o gestor anexou, para o RH conferir antes de aprovar.
+    arquivo = models.FileField(upload_to='atestados/%Y/%m/', blank=True)
 
     # Folha: o fechamento e a linha. Ponto: os dias (sem `data_fim` = dali em diante, como a jornada).
     fechamento = models.ForeignKey(

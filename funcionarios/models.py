@@ -655,6 +655,18 @@ class Documento(models.Model):
         return cls.objects.filter(status='pendente_gestor', funcionario__in=usuario.equipe())
 
     @classmethod
+    def atestados_validados(cls, funcionarios):
+        """Atestados enviados pelo colaborador que o RH já validou: servem de anexo em "Lançar atestado"."""
+        return cls.objects.filter(
+            funcionario__in=funcionarios, tipo_documento__nome=TipoDocumento.NOME_ATESTADO, status='aprovado',
+        ).exclude(arquivo='').order_by('-data_referencia', '-data_upload')
+
+    @property
+    def rotulo_atestado(self):
+        enviado = f'enviado em {timezone.localtime(self.data_upload):%d/%m/%Y}'
+        return f'Dia {self.data_referencia:%d/%m/%Y} ({enviado})' if self.data_referencia else enviado.capitalize()
+
+    @classmethod
     def substituir_ou_criar(
         cls, funcionario, tipo_documento, arquivo, enviado_por, data_referencia=None, status='pendente',
     ):
@@ -766,6 +778,15 @@ class Atestado(models.Model):
         null=True, blank=True,
         help_text='Atestado de comparecimento: minutos do dia abonados. Em branco, o dia inteiro.',
     )
+    # "Abonar horas" do Espelho e cálculo (28/12/2026): horas de falta abonadas por um
+    # `motivo` que não é atestado, sem arquivo. Sempre com `minutos_abonados` e um dia só;
+    # cobre só o que faltou no dia, nunca vira extra (ver `ponto.calculos`).
+    abono_de_horas = models.BooleanField(
+        default=False, help_text='Horas abonadas por outro motivo, sem atestado.',
+    )
+    # Obrigatório em quem lança pelas telas (`AtestadoForm`, 28/12/2026); vazio nos lançados antes disso.
+    # Pode ser o mesmo arquivo de um `Documento` que o colaborador enviou e o RH validou.
+    arquivo = models.FileField(upload_to='atestados/%Y/%m/', blank=True)
     criado_em = models.DateTimeField(auto_now_add=True)
     # O RH e o gestor da equipe lançam (é o abono: o dia não vira falta nem tira a assiduidade).
     lancado_por = models.ForeignKey(
@@ -1012,24 +1033,29 @@ class OcorrenciaEPI(models.Model):
     criado_em = models.DateTimeField(auto_now_add=True)
 
     # Aviso: só informa colaborador e gestor, sem consequência. Advertência:
-    # vai para o gestor aprovar; aprovada, o colaborador perde assiduidade e
-    # vale-alimentação no mês da ocorrência (ver folha.services.calcular_ponto).
+    # vai para o gestor aprovar e depois para o RH confirmar (28/12/2026); só
+    # então o colaborador perde assiduidade e vale-alimentação no mês do
+    # registro (ver folha.services.calcular_ponto).
     TIPO_CHOICES = [
         ('aviso', 'Apenas aviso'),
         ('advertencia', 'Advertência'),
     ]
     STATUS_ADVERTENCIA_CHOICES = [
         ('pendente_gestor', 'Aguardando aprovação do gestor'),
+        ('pendente_rh', 'Aguardando confirmação do RH'),
         ('aprovada', 'Advertência aplicada'),
-        ('recusada', 'Recusada pelo gestor'),
+        ('recusada', 'Recusada'),
     ]
     tipo = models.CharField(max_length=12, choices=TIPO_CHOICES, default='aviso')
     status_advertencia = models.CharField(max_length=16, choices=STATUS_ADVERTENCIA_CHOICES, blank=True)
     decidido_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     decidido_em = models.DateTimeField(null=True, blank=True)
     motivo_recusa = models.TextField(blank=True)
+    # `decidido_por` é o gestor; aqui, quem do RH/DP confirmou ou recusou depois dele.
+    analisado_rh_por = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    analisado_rh_em = models.DateTimeField(null=True, blank=True)
 
-    # Termo de advertência: gerado quando o gestor aprova; o colaborador
+    # Termo de advertência: gerado quando o RH confirma; o colaborador
     # assina e a Segurança do Trabalho/RH valida (mesmo ciclo da ficha de EPI).
     STATUS_ASSINATURA_CHOICES = [
         ('aguardando_assinatura', 'Aguardando assinatura do colaborador'),
@@ -1049,6 +1075,12 @@ class OcorrenciaEPI(models.Model):
     @property
     def advertencia_aplicada(self):
         return self.tipo == 'advertencia' and self.status_advertencia == 'aprovada'
+
+    @property
+    def situacao_advertencia(self):
+        if self.status_advertencia == 'recusada':
+            return 'Recusada pelo RH' if self.analisado_rh_em else 'Recusada pelo gestor'
+        return self.get_status_advertencia_display()
 
     @property
     def mes_da_perda(self):

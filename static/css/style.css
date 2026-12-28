@@ -1025,7 +1025,7 @@ a.item-card:hover, button.item-card:hover {
 .item-card--ponto .item-card__corpo { flex: 1 1 110px; }
 /* Selo em cima do "Pedir correção"/"Corrigir": lado a lado, os dois roubavam
    largura das batidas, que quebravam em duas linhas. */
-.item-card--ponto .item-card__extra { flex-direction: column; align-items: flex-end; gap: 6px; }
+.item-card--ponto .item-card__extra { flex-direction: column; align-items: flex-end; gap: 6px; max-width: 100%; }
 /* Termo (comodato / ficha de EPI): selo + botões não cabem ao lado do título
    no celular -- sem quebra, o título vira uma coluna de uma letra e os botões
    vazam do card. Com quebra, as ações descem para a linha de baixo. */
@@ -2510,6 +2510,9 @@ form .login-campo input#password { padding-right: 46px; }
 .abono-dia summary { list-style: none; cursor: pointer; white-space: nowrap; }
 .abono-dia summary::-webkit-details-marker { display: none; }
 .abono-dia[open] form { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; min-width: 200px; }
+.abono-dia form { max-width: 240px; white-space: normal; }
+[data-atestado-arquivo][hidden] { display: none; }
+.abono-dia input[type="file"] { display: block; width: 100%; margin-top: 4px; font-size: 0.78rem; }
 .batidas-a-mais { font-size: 0.72rem; color: var(--color-pending); white-space: nowrap; margin-top: 2px; }
 
 /* Ajustes pendentes: sub-abas (Ajustes diários / Correções solicitadas) e a lista do dia */

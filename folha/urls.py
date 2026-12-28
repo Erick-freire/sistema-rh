@@ -19,6 +19,7 @@ urlpatterns = [
 
     path('alteracoes/', views.alteracoes_view, name='alteracoes'),
     path('alteracoes/analisar/', views.analisar_alteracoes_view, name='analisar_alteracoes'),
+    path('alteracoes/<int:alteracao_id>/arquivo/', views.ver_arquivo_da_alteracao_view, name='ver_arquivo_da_alteracao'),
 
     path('vale-alimentacao/', views.vale_alimentacao_view, name='vale_alimentacao'),
     path('vale-alimentacao/<int:fechamento_id>/', views.vale_alimentacao_view, name='vale_alimentacao_do_mes'),
