@@ -11,7 +11,8 @@ from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from folha.models import Fechamento
+from folha import aprovacao
+from folha.models import AlteracaoGestor, Fechamento
 from funcionarios.models import Atestado, Funcionario, Setor, SolicitacaoFerias, Usuario
 from .calculos import calcular_periodo, intervalo_curto, intervalo_minimo, situacao_do_dia, valores_do_periodo
 from .controlid_client import ControlIdAPIError, ControlIdTimeoutError, ControlIdUsuarioNaoEncontradoError
@@ -2471,7 +2472,7 @@ class SolicitarAjustePontoViewTests(TestCase):
 
         self.assertRedirects(resposta, reverse('ponto:meus_ajustes'))
         ajuste = AjustePonto.objects.get(funcionario=self.funcionario, data=dia)
-        self.assertEqual(ajuste.status, 'pendente')
+        self.assertEqual(ajuste.status, 'pendente_rh')  # o setor não tem gestor: vai direto ao RH
         self.assertEqual(ajuste.solicitado_por, self.usuario)
         self.assertEqual(ajuste.usuario, self.usuario)
         self.assertIsNone(ajuste.analisado_por)
@@ -2773,6 +2774,16 @@ class AprovarRejeitarAjusteViewTests(TestCase):
         self.assertEqual(ajuste.analisado_por, self.rh_user)
 
 
+def _rh_aprova_alteracoes(teste):
+    """O RH aprova tudo o que o gestor alterou (`folha.aprovacao`), que só então passa a valer."""
+    rh, _ = User.objects.get_or_create(username='rhqueaprova')
+    _, erros = aprovacao.aprovar_em_lote(
+        AlteracaoGestor.objects.filter(status='pendente').values_list('id', flat=True), rh,
+    )
+    teste.assertEqual(erros, [])
+    return rh
+
+
 class GestorOperaPontoDaEquipeTests(TestCase):
     """O gestor corrige o ponto e analisa os pedidos de ajuste como o RH, mas só da equipe dele."""
 
@@ -2846,16 +2857,18 @@ class GestorOperaPontoDaEquipeTests(TestCase):
         )
         self.assertEqual(self.client.get(f'{url}?funcionario={self.de_fora.id}&{periodo}').status_code, 404)
 
-    def test_corrige_batida_da_equipe_ja_aprovada(self):
+    def test_corrige_batida_da_equipe_e_o_rh_aprova(self):
         dia = date(2026, 8, 3)
         dados = {'data': dia.isoformat(), 'tipo_evento': 'saida', 'horario_ajustado': '17:00', 'motivo': 'Esqueceu.'}
 
         self.client.post(reverse('ponto:ajustar_marcacao', args=[self.bia.id, dia.isoformat()]), dados)
         resposta_de_fora = self.client.post(reverse('ponto:ajustar_marcacao', args=[self.de_fora.id, dia.isoformat()]), dados)
 
+        self.assertFalse(AjustePonto.objects.filter(funcionario=self.bia).exists())  # espera o RH (28/12/2026)
+        rh = _rh_aprova_alteracoes(self)
         ajuste = AjustePonto.objects.get(funcionario=self.bia)
-        self.assertEqual(ajuste.status, 'aprovado')
-        self.assertEqual(ajuste.analisado_por, self.gestor_user)
+        self.assertEqual((ajuste.status, ajuste.solicitado_por), ('aprovado', self.gestor_user))
+        self.assertEqual(ajuste.analisado_por, rh)
         self.assertEqual(resposta_de_fora.status_code, 404)
         self.assertFalse(AjustePonto.objects.filter(funcionario=self.de_fora).exists())
 
@@ -2866,6 +2879,7 @@ class GestorOperaPontoDaEquipeTests(TestCase):
         self.client.post(reverse('ponto:atribuir_jornada', args=[self.davi.id]), dados)
         resposta = self.client.post(reverse('ponto:atribuir_jornada', args=[self.de_fora.id]), dados)
 
+        _rh_aprova_alteracoes(self)
         self.assertTrue(FuncionarioJornada.objects.filter(funcionario=self.davi, horario=horario).exists())
         self.assertEqual(resposta.status_code, 404)
         self.assertFalse(FuncionarioJornada.objects.filter(funcionario=self.de_fora).exists())
@@ -2902,8 +2916,9 @@ class GestorOperaPontoDaEquipeTests(TestCase):
 
         self.assertRedirects(resposta, reverse('ponto:ajustes_pendentes'))
         ajuste.refresh_from_db()
-        self.assertEqual(ajuste.status, 'aprovado')
-        self.assertEqual(ajuste.analisado_por, self.gestor_user)
+        self.assertEqual(ajuste.status, 'pendente_rh')  # o RH confirma (28/12/2026)
+        self.assertEqual(ajuste.analisado_por_gestor, self.gestor_user)
+        self.assertIsNone(ajuste.analisado_por)
 
     def test_dia_com_batida_faltando_tem_corrigir_na_equipe_do_dia(self):
         segunda = date(2026, 8, 3)
@@ -2936,6 +2951,9 @@ class GestorOperaPontoDaEquipeTests(TestCase):
         )
 
         self.assertRedirects(resposta, url, fetch_redirect_response=False)
+        self.assertFalse(Atestado.objects.exists())  # espera o RH (28/12/2026)
+        self.assertTrue(self.client.get(url).context['resultado']['totais']['perdeu_assiduidade'])
+        _rh_aprova_alteracoes(self)
         self.assertEqual(Atestado.objects.get(funcionario=self.bia).lancado_por, self.gestor_user)
         espelho = self.client.get(url)
         totais = espelho.context['resultado']['totais']
@@ -3155,12 +3173,17 @@ class TrocaDeDiaViewTests(TestCase):
             'motivo': 'Combinado', 'proxima': self.url_diarios,
         })
 
+    def _rh_aprova(self):
+        _rh_aprova_alteracoes(self)
+
     def test_ajustes_diarios_oferece_e_lanca_a_troca(self):
         self.assertContains(self.client.get(self.url_diarios), reverse('ponto:lancar_troca_de_dia', args=[self.bia.id]))
 
         resposta = self._lancar(self.bia)
 
         self.assertRedirects(resposta, self.url_diarios, fetch_redirect_response=False)
+        self.assertFalse(TrocaDeDia.objects.exists())  # espera o RH (28/12/2026)
+        self._rh_aprova()
         troca = TrocaDeDia.objects.get(funcionario=self.bia)
         self.assertEqual(
             (troca.data_falta, troca.data_compensacao, troca.lancado_por), (self.SEGUNDA, self.SABADO, self.gestor_user),
@@ -3175,6 +3198,7 @@ class TrocaDeDiaViewTests(TestCase):
         self.assertContains(diarios, 'Compensar em outro dia')
 
         self._lancar(self.bia, compensacao=self.SEGUNDA + timedelta(days=1))
+        self._rh_aprova()
 
         self.assertEqual(self.client.get(self.url_diarios).context['linhas'], [])
 
@@ -3186,10 +3210,13 @@ class TrocaDeDiaViewTests(TestCase):
 
     def test_recusa_dia_repetido_mesmo_dia_e_folga(self):
         self._lancar(self.bia)
+        self._rh_aprova()
         self._lancar(self.bia, compensacao=date(2026, 8, 9))  # repetido
         terca = self.SEGUNDA + timedelta(days=1)
         self._lancar(self.bia, falta=terca, compensacao=terca)  # o mesmo dia
         self._lancar(self.bia, falta=self.SABADO, compensacao=self.SEGUNDA)  # sábado é folga
+
+        self._rh_aprova()
 
         self.assertEqual(TrocaDeDia.objects.count(), 1)
         self.assertEqual(TrocaDeDia.objects.get().data_compensacao, self.SABADO)
@@ -3197,6 +3224,7 @@ class TrocaDeDiaViewTests(TestCase):
     def test_espelho_mostra_e_exclui_a_troca(self):
         url = reverse('ponto:listar_calculo') + f'?funcionario={self.bia.id}&data_inicio=2026-08-03&data_fim=2026-08-08'
         self._lancar(self.bia)
+        self._rh_aprova()
         troca = TrocaDeDia.objects.get()
 
         espelho = self.client.get(url)
@@ -3205,6 +3233,7 @@ class TrocaDeDiaViewTests(TestCase):
         self.assertContains(espelho, reverse('ponto:excluir_troca_de_dia', args=[troca.id]))
 
         self.client.post(reverse('ponto:excluir_troca_de_dia', args=[troca.id]), {'proxima': url})
+        self._rh_aprova()
         self.assertFalse(TrocaDeDia.objects.exists())
 
     def test_nao_lanca_troca_que_toca_mes_com_folha_fechada(self):
@@ -3227,9 +3256,11 @@ class TrocaDeDiaViewTests(TestCase):
             ultima = [str(m) for m in get_messages(resposta.wsgi_request)][-1]
             self.assertIn('precisa ser no mesmo mês da falta', ultima)
             self.assertNotIn('já foi fechada', ultima)
+        self._rh_aprova()  # nada chegou ao RH
         self.assertFalse(TrocaDeDia.objects.exists())
 
         self._lancar(self.bia, falta=date(2026, 11, 30), compensacao=date(2026, 11, 28))  # sábado do mesmo mês
+        self._rh_aprova()
 
         self.assertTrue(TrocaDeDia.objects.filter(data_falta=date(2026, 11, 30)).exists())
 
@@ -3237,20 +3268,24 @@ class TrocaDeDiaViewTests(TestCase):
         Fechamento.objects.create(competencia=date(2026, 8, 1), status='aberto')
 
         self._lancar(self.bia)
+        self._rh_aprova()
 
         self.assertTrue(TrocaDeDia.objects.exists())
 
     def test_nao_exclui_troca_depois_de_fechar_o_mes(self):
         self._lancar(self.bia)
+        self._rh_aprova()
         troca = TrocaDeDia.objects.get()
         fechamento = Fechamento.objects.create(competencia=date(2026, 8, 1), status='fechado')
 
         self.client.post(reverse('ponto:excluir_troca_de_dia', args=[troca.id]))
+        self._rh_aprova()  # nada chegou ao RH
         self.assertTrue(TrocaDeDia.objects.filter(id=troca.id).exists())
 
         fechamento.status = 'aberto'  # o RH reabriu
         fechamento.save()
         self.client.post(reverse('ponto:excluir_troca_de_dia', args=[troca.id]))
+        self._rh_aprova()
         self.assertFalse(TrocaDeDia.objects.exists())
 
     def test_espelho_do_setor_oferece_troca(self):
@@ -3372,6 +3407,57 @@ class EdicaoEspelhoTests(TestCase):
 
         ajuste = AjustePonto.objects.get()
         self.assertEqual((ajuste.data, ajuste.tipo_evento), (self.TERCA, 'saida'))
+
+    def _batidas_da_segunda(self):
+        dia = calcular_periodo(self.funcionario, self.SEGUNDA, self.SEGUNDA)['dias'][0]
+        return [f'{timezone.localtime(e.momento):%d %H:%M}' for e in dia['marcacoes']]
+
+    def _jornada_noturna(self):
+        horario = Horario.objects.create(numero=4972, nome='Noturno 17-06')
+        for dia_semana in range(1, 7):
+            HorarioDia.objects.create(
+                horario=horario, dia_semana=dia_semana, entrada1='17:00', saida1='20:00',
+                entrada2='21:00', saida2='00:00', entrada3='00:20', saida3='06:00',
+            )
+        FuncionarioJornada.objects.filter(funcionario=self.funcionario).update(horario=horario)
+
+    def test_turno_da_noite_caixa_do_dia_seguinte_volta_para_antes_da_meia_noite(self):
+        self._jornada_noturna()
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '17:00', '20:00')
+        _bater_ponto(self.funcionario, self.equipamento, self.TERCA, '00:01', '00:25', '06:02')
+        dados = self._form()
+        dados['b_20260803_2'] = '21:00'
+        dados['b_20260803_3'] = '00:20'
+
+        resposta = self._salvar(dados)
+
+        self.assertIn('2 alterações', self._mensagens(resposta)[0])
+        self.assertEqual(self._batidas_da_segunda(), ['03 17:00', '03 20:00', '03 21:00', '04 00:20', '04 06:02'])
+
+    def test_turno_da_noite_empurra_as_batidas_para_incluir_a_que_faltou(self):
+        self._jornada_noturna()
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '17:00', '20:00')
+        _bater_ponto(self.funcionario, self.equipamento, self.TERCA, '00:01', '00:20', '06:02')
+        dados = self._form()
+        for indice, horario in enumerate(['21:00', '00:01', '00:20', '06:02'], start=2):
+            dados[f'b_20260803_{indice}'] = horario
+
+        self._salvar(dados)
+
+        self.assertEqual(
+            self._batidas_da_segunda(),
+            ['03 17:00', '03 20:00', '03 21:00', '04 00:01', '04 00:20', '04 06:02'],
+        )
+
+    def test_primeira_batida_depois_da_meia_noite_corrigida_para_antes(self):
+        self._jornada_noturna()
+        _bater_ponto(self.funcionario, self.equipamento, self.TERCA, '00:05', '06:00')
+        dados = self._form()
+        dados['b_20260803_0'] = '23:00'
+
+        self._salvar(dados)
+
+        self.assertEqual(self._batidas_da_segunda(), ['03 23:00', '04 06:00'])
 
     def test_batida_do_relogio_nao_pode_ser_apagada(self):
         _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')

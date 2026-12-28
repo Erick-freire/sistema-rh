@@ -15,7 +15,7 @@
     de novo quem recebe mesmo assim, e aqui você confere o que cada um alterou antes de baixar a lista.
     {% else %}
     Quem da sua equipe recebe o vale-alimentação no mês. Quem teve falta ou advertência de EPI aprovada começa desmarcado, como na assiduidade:
-    marque de novo quem deve receber mesmo assim. O RH confere e envia a lista.
+    marque de novo quem deve receber mesmo assim. A sua alteração aparece com uma seta (→ SIM) e só vale depois que o RH aprova.
     {% endif %}
 </p>
 {% include 'folha/_subnav.html' %}
@@ -106,7 +106,8 @@
                     <td>{{ item.linha.funcionario.setor.nome|default:'—' }}</td>
                     <td class="va-tabela__numero">{{ item.linha.faltas_dias|default:'' }}</td>
                     <td class="grade-folha__celula grade-folha__celula--sim_nao{% if item.celula.editado %} is-editada{% endif %}"{% if item.celula.titulo %} title="{{ item.celula.titulo }}"{% endif %}>
-                        <input type="checkbox" data-campo="vale_alimentacao" aria-label="Recebe vale-alimentação: {{ item.linha.nome }}"{% if item.celula.marcado %} checked{% endif %}{% if not fechamento.aberto or not item.editavel %} disabled{% endif %}>
+                        <input type="checkbox" data-campo="vale_alimentacao" aria-label="Recebe vale-alimentação: {{ item.linha.nome }}"{% if item.celula.marcado %} checked{% endif %}{% if not fechamento.aberto or not item.editavel or item.celula.do_rh %} disabled{% endif %}>
+                        {% if item.celula.pendente %}<span class="valor-pendente" data-pendente title="Alteração do gestor aguardando o RH">→ {{ item.celula.pendente.valor_novo }}</span>{% endif %}
                     </td>
                     <td class="va-tabela__rastro" data-rastro>{{ item.rastro|default:'—' }}</td>
                 </tr>

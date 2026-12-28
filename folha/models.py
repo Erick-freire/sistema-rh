@@ -180,6 +180,11 @@ class AlteracaoCelula(models.Model):
     alterado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='+',
     )
+    # Alteração de gestor: quem do RH/DP aprovou. Vazio = lançada direto pelo RH/DP
+    # (ou por gestor, antes de 28/12/2026, quando não havia aprovação).
+    aprovado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
     alterado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -189,6 +194,73 @@ class AlteracaoCelula(models.Model):
 
     def __str__(self):
         return f'{self.linha.nome} · {self.campo}: {self.valor_anterior or "—"} → {self.valor_novo or "—"}'
+
+
+class AlteracaoGestor(models.Model):
+    """
+    O que um gestor mudou no ponto ou na folha da equipe e ainda depende do RH
+    (regra de 28/12/2026). Enquanto está `pendente` nada muda no espelho nem na
+    folha: `dados` guarda o que aplicar, e `folha.aprovacao` aplica quando o
+    RH/DP aprova. O que o RH/DP altera não passa por aqui: vale na hora e
+    `supera` o que estiver pendente no mesmo lugar (mesma `chave`).
+    """
+    TIPO_CHOICES = [
+        ('celula', 'Folha'),
+        ('linha_incluir', 'Folha: incluir pessoa'),
+        ('linha_remover', 'Folha: remover pessoa'),
+        ('batida', 'Batida'),
+        ('atestado_lancar', 'Atestado'),
+        ('atestado_excluir', 'Atestado: excluir'),
+        ('troca_lancar', 'Compensação'),
+        ('troca_excluir', 'Compensação: excluir'),
+        ('jornada', 'Jornada'),
+    ]
+    STATUS_CHOICES = [
+        ('pendente', 'Aguardando RH'),
+        ('aprovada', 'Aprovada'),
+        ('rejeitada', 'Rejeitada'),
+        ('superada', 'Substituída'),
+    ]
+
+    tipo = models.CharField(max_length=20, choices=TIPO_CHOICES)
+    funcionario = models.ForeignKey(Funcionario, on_delete=models.CASCADE, related_name='alteracoes_de_gestor')
+    # O que está sendo mudado (a célula, a batida, o atestado): só uma alteração pendente por chave.
+    chave = models.CharField(max_length=80)
+    descricao = models.CharField(max_length=200)
+    valor_anterior = models.CharField(max_length=200, blank=True)
+    valor_novo = models.CharField(max_length=200, blank=True)
+    motivo = models.CharField(max_length=500, blank=True)
+    dados = models.JSONField(default=dict, blank=True)
+
+    # Folha: o fechamento e a linha. Ponto: os dias (sem `data_fim` = dali em diante, como a jornada).
+    fechamento = models.ForeignKey(
+        Fechamento, on_delete=models.CASCADE, null=True, blank=True, related_name='alteracoes_de_gestor',
+    )
+    linha = models.ForeignKey(
+        LinhaFechamento, on_delete=models.SET_NULL, null=True, blank=True, related_name='alteracoes_de_gestor',
+    )
+    data_inicio = models.DateField(null=True, blank=True)
+    data_fim = models.DateField(null=True, blank=True)
+
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pendente')
+    solicitado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='+',
+    )
+    solicitado_em = models.DateTimeField(auto_now_add=True)
+    analisado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    analisado_em = models.DateTimeField(null=True, blank=True)
+    observacao = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        ordering = ['-solicitado_em', '-id']
+        indexes = [models.Index(fields=['status', 'funcionario'], name='alteracao_status_func')]
+        verbose_name = 'alteração de gestor'
+        verbose_name_plural = 'alterações de gestores'
+
+    def __str__(self):
+        return f'{self.funcionario.nome} · {self.descricao} ({self.get_status_display()})'
 
 
 def normalizar_cargo(cargo):

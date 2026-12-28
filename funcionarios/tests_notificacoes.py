@@ -405,8 +405,8 @@ class AjustePontoPushTests(BasePush):
         for user in (self.colaborador, self.gestor, self.gestor_outro_setor, self.rh):
             self._inscrever(user)
 
-    def test_pedido_de_ajuste_avisa_quem_aprova(self):
-        # O RH e o gestor da equipe; a gestora de outro setor não.
+    def test_pedido_de_ajuste_avisa_o_gestor_e_depois_o_rh(self):
+        # Primeiro só o gestor da equipe (28/12/2026); a gestora de outro setor não.
         self.client.force_login(self.colaborador)
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -418,13 +418,24 @@ class AjustePontoPushTests(BasePush):
             })
 
         self.assertTrue(AjustePonto.objects.exists())
-        self.assertCountEqual(self._destinatarios(), [self.rh.username, self.gestor.username])
+        self.assertEqual(self._destinatarios(), [self.gestor.username])
         self.assertEqual({p['url'] for p in self._payloads()}, {reverse('ponto:ajustes_pendentes')})
+
+        self.webpush.reset_mock()
+        self.client.force_login(self.gestor)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse('ponto:aprovar_ajuste', args=[AjustePonto.objects.get().id]))
+
+        # O RH, para confirmar, e o colaborador, para saber que ainda falta o RH.
+        self.assertEqual(self._destinatarios(), [self.rh.username, self.colaborador.username])
+        self.assertEqual(
+            [p['url'] for p in self._payloads()], [reverse('ponto:ajustes_pendentes'), reverse('ponto:meus_ajustes')],
+        )
 
     def test_rejeicao_avisa_o_colaborador_com_o_motivo(self):
         ajuste = AjustePonto.objects.create(
             funcionario=self.colaborador.usuario.funcionario, data=date.today() - timedelta(days=1),
-            tipo_evento='entrada', horario_ajustado='08:00', motivo='Esqueci',
+            tipo_evento='entrada', horario_ajustado='08:00', motivo='Esqueci', status='pendente_rh',
         )
         self.client.force_login(self.rh)
 

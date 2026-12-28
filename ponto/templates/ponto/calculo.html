@@ -93,6 +93,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
 {% if funcionario %}
 <div data-resultado="funcionario">
+{% include 'ponto/_alteracoes_pendentes.html' %}
 
 <div class="card">
     <div class="card__header">
@@ -160,6 +161,17 @@ document.addEventListener('DOMContentLoaded', function () {
             {{ periodo.descricao_periodo }} —
             {% if usuario_atual.eh_dp_ou_rh and not periodo.justificativa.excluida_em %}<a href="{% url 'folha:justificativa' periodo.justificativa_id %}">{{ periodo.justificativa.nome }}</a>{% else %}{{ periodo.justificativa.nome }}{% endif %}
             <span style="color: var(--color-text-muted);">· {% if periodo.justificativa.abona %}lançada no fechamento de folha{% else %}não abona: o dia sem batida desconta como falta{% endif %}</span>
+            {% if usuario_atual.eh_dp_ou_rh and not periodo.justificativa.excluida_em %}
+            <form method="post" action="{% url 'folha:periodos_da_justificativa' periodo.justificativa_id %}" class="item-excluir">
+                {% csrf_token %}
+                <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+                <input type="hidden" name="periodo" value="{{ periodo.id }}">
+                <button type="submit" name="acao" value="retirar" class="btn-icone" title="Excluir este lançamento"
+                        aria-label="Excluir {{ periodo.justificativa.nome }} de {{ periodo.descricao_periodo }}"
+                        data-confirmar-titulo="Excluir lançamento"
+                        data-confirmar="Excluir {{ periodo.justificativa.nome }} de {{ periodo.descricao_periodo }} para {{ funcionario.nome }}? Esses dias voltam ao cálculo normal do ponto.">{% icon 'trash' %}</button>
+            </form>
+            {% endif %}
         </li>
         {% endfor %}
     </ul>
@@ -257,6 +269,11 @@ document.addEventListener('DOMContentLoaded', function () {
             <button type="button" class="btn-outline btn-sm" onclick="document.getElementById('espelho-scroll').scrollBy({left: 240, behavior: 'smooth'});">{% icon 'chevron-right' %}</button>
         </div>
     </div>
+    {% if tem_mes_fechado %}
+    <div class="alert alert--sucesso">{% icon 'lock' %}
+        <span>Dias de mês com a folha já fechada são só para consulta. Para corrigir, {% if usuario_atual.eh_dp_ou_rh %}reabra o fechamento em Fechamento de folha{% else %}peça ao RH para reabrir o fechamento{% endif %}.</span>
+    </div>
+    {% endif %}
     {# Fora do form de salvar (form não aninha); as lixeiras apontam para ele. #}
     {% if pode_alterar %}<form method="post" id="excluir-ajuste-form">
         {% csrf_token %}
@@ -294,7 +311,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     {% for celula in dia.celulas %}
                         <td class="celula-ponto">
                             {% with evento=celula.evento %}
-                            {% if pode_alterar %}
+                            {% if pode_alterar and not celula.travada %}
                                 <input type="text" class="batida-input{% if evento.manual %} batida-input--manual{% endif %}" name="{{ celula.nome }}" value="{{ celula.valor }}"
                                        data-original="{{ celula.original }}" inputmode="numeric" maxlength="5" autocomplete="off"
                                        placeholder="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}"
@@ -303,13 +320,14 @@ document.addEventListener('DOMContentLoaded', function () {
                                 <input type="hidden" name="{{ celula.nome_origem }}" value="{{ celula.origem }}">
                                 {% if evento %}{{ evento.momento|marca_dia_turno:dia.data }}{% endif %}
                             {% else %}
-                                {% if evento %}{{ evento.momento|time:'H:i' }}{{ evento.momento|marca_dia_turno:dia.data }}{% if evento.manual %}<span title="Lançado manualmente">*</span>{% endif %}{% elif dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}
+                                {% if evento %}{{ evento.momento|time:'H:i' }}{{ evento.momento|marca_dia_turno:dia.data }}{% if celula.do_rh %}<span title="Lançado pelo RH: para mudar, fale com o RH.">{% icon 'lock' %}</span>{% elif evento.manual %}<span title="Lançado manualmente">*</span>{% endif %}{% elif dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% else %}—{% endif %}
                             {% endif %}
                             {% endwith %}
+                            {% if celula.pendente %}<span class="valor-pendente" title="Alteração do gestor aguardando o RH">→ {{ celula.pendente.valor_novo }}</span>{% endif %}
                             {% if forloop.last and dia.batidas_a_mais %}
                             <div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Batida do relógio: corrija pelo lápis. Lançamento manual: exclua pela lixeira.">
                                 a mais:{% for extra in dia.batidas_a_mais %}
-                                <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if pode_alterar %}{% if extra.ajuste_id %}<button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_ajuste' extra.ajuste_id %}" class="ajuste-excluir" title="Excluir este lançamento" aria-label="Excluir o lançamento das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir o lançamento manual das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir lançamento">{% icon 'trash' %}</button>{% else %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' funcionario.id dia.data|date:'Y-m-d' %}?tipo=saida{% if extra.marcacao_id %}&marcacao_original={{ extra.marcacao_id }}{% endif %}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a>{% endif %}{% endif %}</span>{% endfor %}
+                                <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if pode_alterar and not dia.mes_fechado and extra.ajuste_id not in ajustes_do_rh %}{% if extra.ajuste_id %}<button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_ajuste' extra.ajuste_id %}" class="ajuste-excluir" title="Excluir este lançamento" aria-label="Excluir o lançamento das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir o lançamento manual das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir lançamento">{% icon 'trash' %}</button>{% else %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' funcionario.id dia.data|date:'Y-m-d' %}?tipo=saida{% if extra.marcacao_id %}&marcacao_original={{ extra.marcacao_id }}{% endif %}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a>{% endif %}{% endif %}</span>{% endfor %}
                             </div>
                             {% endif %}
                         </td>
@@ -327,14 +345,14 @@ document.addEventListener('DOMContentLoaded', function () {
     {% if pode_alterar %}
         <div class="espelho-salvar">
             <p class="espelho-ajuda">
-                Digite o horário (ex.: 0805 vira 08:05) e salve. Batida do relógio corrigida ou que faltou entra como ajuste aprovado;
+                Digite o horário (ex.: 0805 vira 08:05) e salve. {% if depende_do_rh %}Sua correção vai para o RH e só entra no cálculo depois da aprovação{% else %}Batida do relógio corrigida ou que faltou entra como ajuste aprovado{% endif %};
                 sublinhado tracejado = lançada manualmente (apagar remove o ajuste). Horário antes da batida anterior vai para o dia seguinte quando é saída depois da meia-noite.
             </p>
             <div class="espelho-salvar__acoes">
                 <span class="espelho-ajuda" data-espelho-alteracoes></span>
                 <input type="text" name="motivo" maxlength="500" placeholder="Motivo (opcional): {{ motivo_padrao }}" aria-label="Motivo das correções">
                 <button type="button" class="btn-outline" data-espelho-desfazer disabled>Desfazer</button>
-                <button type="submit" class="btn-primario" data-espelho-salvar disabled>{% icon 'check-circle' %} Salvar</button>
+                <button type="submit" class="btn-primario" data-espelho-salvar disabled>{% icon 'check-circle' %} {% if depende_do_rh %}Enviar ao RH{% else %}Salvar{% endif %}</button>
             </div>
         </div>
     </form>

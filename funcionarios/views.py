@@ -45,6 +45,8 @@ from .utils import formatar_cpf, formatar_moeda, salario_por_extenso, data_por_e
 
 # Só pra mostrar/atribuir a jornada de ponto na ficha do funcionário -- a
 # atribuição em si continua sendo feita pela view do app `ponto`.
+from folha import aprovacao
+from folha.models import competencias_fechadas, mensagem_folha_fechada
 from ponto.forms import FuncionarioJornadaForm, JornadaOpcionalForm
 from ponto.models import AjustePonto, FuncionarioJornada
 from ponto.calculos import calcular_periodo, situacao_do_dia
@@ -565,9 +567,10 @@ def _atestados_enviados(funcionario):
 @require_POST
 def enviar_atestado_view(request):
     """
-    Envio do atestado pelo Meu Perfil: o arquivo e o dia a que ele se refere. Fica
-    pendente para o RH conferir; o abono no ponto continua sendo lançado pelo RH
-    ou pelo gestor (`lancar_atestado`).
+    Envio do atestado pelo Meu Perfil: o arquivo e o dia a que ele se refere. O
+    gestor confere e encaminha ao RH, que valida (regra de 28/12/2026); quem não
+    tem gestor manda direto ao RH. O abono no ponto continua sendo lançado à
+    parte (`lancar_atestado`).
     """
     try:
         funcionario = request.user.usuario.funcionario
@@ -579,14 +582,21 @@ def enviar_atestado_view(request):
         tipo, _ = TipoDocumento.objects.get_or_create(
             nome=TipoDocumento.NOME_ATESTADO, defaults={'permite_varios': True},
         )
-        Documento.substituir_ou_criar(
+        tem_gestor = Usuario.gestores_de(funcionario).exists()
+        documento = Documento.substituir_ou_criar(
             funcionario=funcionario,
             tipo_documento=tipo,
             arquivo=form.cleaned_data['arquivo'],
             enviado_por=request.user,
             data_referencia=form.cleaned_data['data_referencia'],
+            status='pendente_gestor' if tem_gestor else 'pendente',
         )
-        messages.success(request, 'Atestado enviado. O RH vai conferir.')
+        notificacoes.atestado_enviado(documento)
+        messages.success(
+            request,
+            'Atestado enviado. O seu gestor vai conferir e encaminhar ao RH.' if tem_gestor
+            else 'Atestado enviado. O RH vai conferir.',
+        )
     else:
         erros = ' '.join(erro for lista in form.errors.values() for erro in lista)
         messages.error(request, f'Não foi possível enviar o atestado. {erros}')
@@ -1013,7 +1023,7 @@ def lancar_atestado_view(request, funcionario_id):
     """
     Abono por atestado: nos dias do período o espelho mostra "Atestado", sem
     falta nem desconto, e a assiduidade não se perde. O RH lança para todos; o
-    gestor, para a equipe dele. Volta para `proxima` (o espelho) ou para a ficha.
+    gestor, para a equipe dele, e só vale depois que o RH aprova. Volta para `proxima` (o espelho) ou para a ficha.
     """
     usuario = request.user.usuario
     funcionario = get_object_or_404(Funcionario, id=funcionario_id)
@@ -1026,11 +1036,28 @@ def lancar_atestado_view(request, funcionario_id):
         messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
     elif request.method == 'POST':
         form = AtestadoForm(request.POST)
-        if form.is_valid():
+        if form.is_valid() and aprovacao.precisa_do_rh(request.user):
+            atestado = form.save(commit=False)
+            horas = f' ({atestado.horas_abonadas_texto} abonadas)' if atestado.minutos_abonados else ''
+            periodo = f'{atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}'
+            aprovacao.registrar(
+                request.user, 'atestado_lancar', funcionario,
+                f'atestado:{atestado.data_inicio:%Y-%m-%d}:{atestado.data_fim:%Y-%m-%d}',
+                f'Atestado de {periodo}', valor_novo=f'abonar{horas}', motivo=atestado.motivo,
+                data_inicio=atestado.data_inicio, data_fim=atestado.data_fim,
+                dados={'minutos_abonados': atestado.minutos_abonados},
+            )
+            messages.success(
+                request, f'Atestado de {funcionario.nome} ({periodo}) enviado ao RH. Só vale depois da aprovação.',
+            )
+        elif form.is_valid():
             atestado = form.save(commit=False)
             atestado.funcionario = funcionario
             atestado.lancado_por = request.user
             atestado.save()
+            aprovacao.superar(
+                funcionario, [f'atestado:{atestado.data_inicio:%Y-%m-%d}:{atestado.data_fim:%Y-%m-%d}'], request.user,
+            )
             if atestado.minutos_abonados:
                 messages.success(
                     request,
@@ -1048,10 +1075,58 @@ def lancar_atestado_view(request, funcionario_id):
             erros = ' '.join(erro for lista in form.errors.values() for erro in lista)
             messages.error(request, f'Não foi possível lançar o atestado. {erros}')
 
+    return _voltar_do_atestado(request, funcionario)
+
+
+def _voltar_do_atestado(request, funcionario):
     proxima = request.POST.get('proxima')
     if proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(proxima)
     return redirect('detalhe_funcionario', funcionario_id=funcionario.id)
+
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+@require_POST
+def excluir_atestado_view(request, atestado_id):
+    """
+    Apaga um atestado lançado errado (data trocada, por exemplo); quem pode
+    lançar para a pessoa pode excluir. Mês com a folha fechada não muda.
+    """
+    usuario = request.user.usuario
+    atestado = get_object_or_404(Atestado.objects.select_related('funcionario'), id=atestado_id)
+    funcionario = atestado.funcionario
+
+    if not usuario.opera(funcionario):
+        messages.error(request, 'Você não tem permissão para essa ação.')
+        return redirect('dashboard')
+
+    fechados = competencias_fechadas((atestado.data_inicio, atestado.data_fim))
+    if not usuario.pode_alterar_ponto_e_folha_de(funcionario):
+        messages.error(request, MENSAGEM_ALTERACAO_RESTRITA)
+    elif fechados:
+        messages.error(request, mensagem_folha_fechada(fechados))
+    elif aprovacao.precisa_do_rh(request.user) and aprovacao.foi_o_rh(atestado.lancado_por):
+        messages.error(request, 'Este atestado foi lançado pelo RH. Para excluir, fale com o RH.')
+    elif aprovacao.precisa_do_rh(request.user):
+        periodo = f'{atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}'
+        aprovacao.registrar(
+            request.user, 'atestado_excluir', funcionario, f'atestado-excluir:{atestado.id}', f'Atestado de {periodo}',
+            valor_anterior='abonado', valor_novo='excluir', data_inicio=atestado.data_inicio, data_fim=atestado.data_fim,
+            dados={'atestado_id': atestado.id},
+        )
+        messages.success(
+            request, f'Exclusão do atestado de {funcionario.nome} ({periodo}) enviada ao RH. Só vale depois da aprovação.',
+        )
+    else:
+        aprovacao.superar(funcionario, [f'atestado-excluir:{atestado.id}'], request.user)
+        atestado.delete()
+        messages.success(
+            request,
+            f'Atestado de {funcionario.nome} ({atestado.data_inicio:%d/%m/%Y} a {atestado.data_fim:%d/%m/%Y}) excluído. '
+            'Se a folha do mês já foi calculada, recalcule o ponto da pessoa no fechamento.',
+        )
+    return _voltar_do_atestado(request, funcionario)
 
 
 @login_required
@@ -1312,6 +1387,60 @@ def gerar_contrato_view(request, funcionario_id):
     return response
 
 
+def _atestado_do_gestor(request, documento_id):
+    """O atestado que esta conta confere como gestor da equipe (404 se não é dela ou já foi conferido)."""
+    return get_object_or_404(Documento.atestados_para_o_gestor(request.user.usuario), id=documento_id)
+
+
+def _voltar_do_atestado_conferido(request):
+    proxima = request.POST.get('next')
+    if proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        return redirect(proxima)
+    return redirect(reverse('ponto:ajustes_pendentes') + '#atestados')
+
+
+@login_required
+@papel_required('gestor')
+@require_POST
+def encaminhar_atestado_view(request, documento_id):
+    """O gestor conferiu o atestado da equipe: segue para o RH validar (gestor com acesso de RH já valida)."""
+    documento = _atestado_do_gestor(request, documento_id)
+    documento.analisado_por_gestor = request.user
+    documento.analisado_gestor_em = timezone.now()
+    if aprovacao.precisa_do_rh(request.user):
+        documento.status = 'pendente'
+        mensagem = f'Atestado de {documento.funcionario.nome} encaminhado ao RH.'
+    else:
+        documento.status = 'aprovado'
+        documento.analisado_por = request.user
+        documento.analisado_em = timezone.now()
+        mensagem = f'Atestado de {documento.funcionario.nome} aprovado.'
+    documento.save()
+    if documento.status == 'pendente':
+        notificacoes.atestado_aguardando_rh(documento)
+    messages.success(request, mensagem)
+    return _voltar_do_atestado_conferido(request)
+
+
+@login_required
+@papel_required('gestor')
+@require_POST
+def recusar_atestado_view(request, documento_id):
+    documento = _atestado_do_gestor(request, documento_id)
+    form = RejeitarDocumentoForm(request.POST)
+    if form.is_valid():
+        documento.status = 'rejeitado'
+        documento.motivo_rejeicao = form.cleaned_data['motivo']
+        documento.analisado_por = documento.analisado_por_gestor = request.user
+        documento.analisado_em = documento.analisado_gestor_em = timezone.now()
+        documento.save()
+        notificacoes.documento_rejeitado(documento, quem='Seu gestor')
+        messages.success(request, f'Atestado de {documento.funcionario.nome} recusado. O colaborador pode enviar outro.')
+    else:
+        messages.error(request, 'Informe o motivo da recusa.')
+    return _voltar_do_atestado_conferido(request)
+
+
 @login_required
 @papel_required('rh', 'dp', 'gestor')
 def aprovar_documento_view(request, documento_id):
@@ -1327,8 +1456,12 @@ def aprovar_documento_view(request, documento_id):
 
     # Vale também para funcionário já ativo: documentos enviados depois da
     # ativação (ex.: certidão de filho) chegam pendentes e precisam de revisão.
-    if documento.status != 'pendente':
-        messages.error(request, 'Este documento já foi analisado.')
+    if not documento.aguarda_rh:
+        messages.error(
+            request,
+            'Este atestado ainda está com o gestor da equipe.' if documento.status == 'pendente_gestor'
+            else 'Este documento já foi analisado.',
+        )
         return redirect('detalhe_funcionario', funcionario_id=documento.funcionario_id)
 
     documento.status = 'aprovado'
@@ -1354,8 +1487,12 @@ def rejeitar_documento_view(request, documento_id):
 
     # Vale também para funcionário já ativo: documentos enviados depois da
     # ativação (ex.: certidão de filho) chegam pendentes e precisam de revisão.
-    if documento.status != 'pendente':
-        messages.error(request, 'Este documento já foi analisado.')
+    if not documento.aguarda_rh:
+        messages.error(
+            request,
+            'Este atestado ainda está com o gestor da equipe.' if documento.status == 'pendente_gestor'
+            else 'Este documento já foi analisado.',
+        )
         return redirect('detalhe_funcionario', funcionario_id=documento.funcionario_id)
 
     form = RejeitarDocumentoForm(request.POST)
@@ -1584,7 +1721,8 @@ def adiar_ferias_view(request, solicitacao_id):
 
 # ---------- Férias — Gestor ----------
 
-# A etapa do gestor é só do gestor do setor: o RH (mesmo o gestor com
+# A etapa do gestor é de quem responde pelo setor (o dele e os que ele gerencia,
+# `Usuario.setores_da_equipe` -- os mesmos do ponto da equipe): o RH (mesmo o gestor com
 # `acesso_rh`) não aprova férias de outros setores -- recebe a solicitação já
 # aprovada, em "Aguardando RH".
 @login_required
@@ -1593,7 +1731,7 @@ def gestor_listar_ferias_view(request):
     usuario = request.user.usuario
 
     solicitacoes = SolicitacaoFerias.objects.filter(
-        status='pendente_gestor', funcionario__setor=usuario.funcionario.setor,
+        status='pendente_gestor', funcionario__setor__in=usuario.setores_da_equipe(),
     ).exclude(funcionario=usuario.funcionario).order_by('criado_em')
 
     return render(request, 'funcionarios/rh/gestor_listar_ferias.html', {
@@ -1612,7 +1750,7 @@ def gestor_aprovar_ferias_view(request, solicitacao_id):
         messages.error(request, 'Você não pode aprovar sua própria solicitação de férias. Ela é enviada direto ao RH.')
         return redirect('gestor_listar_ferias')
 
-    if solicitacao.funcionario.setor != usuario.funcionario.setor:
+    if not usuario.setores_da_equipe().filter(id=solicitacao.funcionario.setor_id).exists():
         messages.error(request, 'Você não tem permissão para essa ação.')
         return redirect('gestor_listar_ferias')
 
@@ -1637,7 +1775,7 @@ def gestor_sugerir_ferias_view(request, solicitacao_id):
         messages.error(request, 'Você não pode sugerir alteração na sua própria solicitação de férias. Ela é enviada direto ao RH.')
         return redirect('gestor_listar_ferias')
 
-    if solicitacao.funcionario.setor != usuario.funcionario.setor:
+    if not usuario.setores_da_equipe().filter(id=solicitacao.funcionario.setor_id).exists():
         messages.error(request, 'Você não tem permissão para essa ação.')
         return redirect('gestor_listar_ferias')
 

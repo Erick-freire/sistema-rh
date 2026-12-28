@@ -4,7 +4,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from funcionarios.models import Funcionario
+from funcionarios.models import Funcionario, Usuario
 from funcionarios.utils import MESES
 from integracao_gov.fields import EncryptedTextField
 
@@ -191,13 +191,16 @@ class AjustePonto(models.Model):
     o horário lançado aqui no lugar dela; ao lançar uma batida que faltou por
     completo, `marcacao_original` fica em branco.
 
-    Pode nascer de dois jeitos: o RH lança direto (fluxo original, já sai
-    `aprovado`) ou o colaborador solicita e o RH aprova/rejeita depois. O
-    motor de cálculo (`calculos.py`) só considera os `status='aprovado'` --
-    pendente/rejeitado não pode afetar o espelho de ponto.
+    Pode nascer de três jeitos: o RH lança direto (já sai `aprovado`); o gestor
+    altera e, quando o RH aprova, nasce aqui (`folha.aprovacao`); ou o
+    colaborador solicita, o gestor da equipe aprova (`pendente` -> `pendente_rh`)
+    e o RH confirma ou rejeita (regra de 28/12/2026). O motor de cálculo
+    (`calculos.py`) só considera os `status='aprovado'` -- pendente/rejeitado
+    não pode afetar o espelho de ponto.
     """
     STATUS_CHOICES = [
-        ('pendente', 'Pendente'),
+        ('pendente', 'Aguardando gestor'),
+        ('pendente_rh', 'Aguardando RH'),
         ('aprovado', 'Aprovado'),
         ('rejeitado', 'Rejeitado'),
     ]
@@ -206,6 +209,9 @@ class AjustePonto(models.Model):
         ('entrada', 'Entrada'),
         ('saida', 'Saída'),
     ]
+
+    # Pedido do colaborador ainda sem resposta final.
+    STATUS_EM_ANALISE = ('pendente', 'pendente_rh')
 
     funcionario = models.ForeignKey(
         Funcionario,
@@ -231,7 +237,7 @@ class AjustePonto(models.Model):
     )
     criado_em = models.DateTimeField(auto_now_add=True)
 
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pendente')
+    status = models.CharField(max_length=15, choices=STATUS_CHOICES, default='pendente')
     solicitado_por = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -247,6 +253,11 @@ class AjustePonto(models.Model):
         related_name='ajustes_analisados',
     )
     analisado_em = models.DateTimeField(null=True, blank=True)
+    analisado_por_gestor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+        help_text='Pedido do colaborador: o gestor que aprovou e encaminhou ao RH.',
+    )
+    analisado_gestor_em = models.DateTimeField(null=True, blank=True)
     observacao_rh = models.TextField(blank=True)
 
     class Meta:
@@ -254,6 +265,22 @@ class AjustePonto(models.Model):
 
     def __str__(self):
         return f'{self.funcionario.nome} - {self.data} {self.get_tipo_evento_display()} {self.horario_ajustado}'
+
+    @classmethod
+    def para_analisar(cls, usuario):
+        """
+        Os pedidos de colaboradores em que é a vez de `usuario`: o gestor, os da
+        equipe que ninguém analisou; o RH/DP, os que o gestor já aprovou (e os de
+        quem não tem gestor ativo, para o pedido não travar).
+        """
+        filtro = models.Q(pk__in=[])
+        if usuario.eh_dp_ou_rh():
+            filtro |= models.Q(status='pendente_rh') | models.Q(
+                status='pendente', funcionario__in=Usuario.funcionarios_sem_gestor(),
+            )
+        if usuario.papel == 'gestor':
+            filtro |= models.Q(status='pendente', funcionario__in=usuario.equipe())
+        return cls.objects.filter(filtro)
 
 
 class Horario(models.Model):

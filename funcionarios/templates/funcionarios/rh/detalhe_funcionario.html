@@ -327,9 +327,12 @@
                             <button type="button" class="btn-icone" title="Visualizar" aria-label="Visualizar" data-abrir-termo
                                     data-pdf="{% url 'ver_documento' documento.id %}"
                                     data-titulo="{{ documento.tipo_documento }} — {{ funcionario.nome }}"
-                                    {% if usuario_atual.eh_dp_ou_rh and documento.status == 'pendente' %}data-aprovar="{% url 'aprovar_documento' documento.id %}"
+                                    {% if usuario_atual.eh_dp_ou_rh and documento.aguarda_rh %}data-aprovar="{% url 'aprovar_documento' documento.id %}"
                                     data-rejeitar="{% url 'rejeitar_documento' documento.id %}"
-                                    data-rejeitar-titulo="Rejeitar {{ documento.tipo_documento }}"{% endif %}>{% icon 'eye' %}</button>
+                                    data-rejeitar-titulo="Rejeitar {{ documento.tipo_documento }}"
+                                    {% elif usuario_atual.papel == 'gestor' and documento.status == 'pendente_gestor' %}data-aprovar="{% url 'encaminhar_atestado' documento.id %}"
+                                    data-rejeitar="{% url 'recusar_atestado' documento.id %}"
+                                    data-rejeitar-titulo="Recusar atestado"{% endif %}>{% icon 'eye' %}</button>
                             <a href="{% url 'ver_documento' documento.id %}" download title="Baixar">{% icon 'download' %}</a>
                         </span>
                     </div>

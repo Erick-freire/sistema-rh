@@ -175,8 +175,8 @@ class MarcacaoOriginalChoiceField(forms.ModelChoiceField):
 class SolicitarAjusteForm(forms.ModelForm):
     """
     Pedido de correção feito pelo próprio colaborador -- vira um AjustePonto
-    com status='pendente', só passa a valer pro cálculo depois que o RH
-    aprovar (ver `ajustes_pendentes_view`/`aprovar_ajuste_view`).
+    com status='pendente', que o gestor da equipe analisa primeiro; só passa a
+    valer pro cálculo depois que o RH confirmar (ver `aprovar_ajuste_view`).
 
     `marcacao_original` só oferece as batidas do próprio funcionário do dia
     anterior ao dia seguinte à data informada (nunca um dropdown livre) --
@@ -232,12 +232,22 @@ class SolicitarAjusteForm(forms.ModelForm):
         # então uma batida mais longe já cai como "opção inválida" antes de
         # chegar aqui.
         if data and tipo_evento and AjustePonto.objects.filter(
-            funcionario=self.funcionario, data=data, tipo_evento=tipo_evento, status='pendente',
+            funcionario=self.funcionario, data=data, tipo_evento=tipo_evento, status__in=AjustePonto.STATUS_EM_ANALISE,
         ).exists():
             raise forms.ValidationError(
                 'Já existe uma solicitação pendente pra esse dia e tipo de evento. '
-                'Aguarde o RH decidir a primeira antes de enviar outra.'
+                'Aguarde a resposta da primeira antes de enviar outra.'
             )
+        if data and tipo_evento:
+            # Import aqui: `edicao_espelho` importa este módulo.
+            from .edicao_espelho import bloqueio_de_mes_fechado, dia_do_espelho
+
+            original = cleaned_data.get('marcacao_original')
+            bloqueio = bloqueio_de_mes_fechado(dia_do_espelho(
+                self.funcionario, data, tipo_evento, marcacao_id=original.id if original else None,
+            ))
+            if bloqueio:
+                raise forms.ValidationError(bloqueio)
 
         return cleaned_data
 

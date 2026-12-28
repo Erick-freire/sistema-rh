@@ -501,6 +501,38 @@ class Usuario(models.Model):
             .exclude(usuario__papel='gestor')
         )
 
+    # Funcionários cujos pedidos não passam por um gestor: o próprio gestor e quem é DP/RH.
+    _SEM_INTERMEDIARIO = models.Q(usuario__papel__in=['gestor', 'dp', 'rh']) | models.Q(usuario__acesso_rh=True)
+
+    @classmethod
+    def gestores_ativos(cls):
+        return cls.objects.filter(papel='gestor', user__is_active=True).exclude(funcionario__status='inativo')
+
+    @classmethod
+    def gestores_de(cls, funcionario):
+        """
+        Quem intermedeia os pedidos de `funcionario` ao RH (regra de 28/12/2026): os
+        gestores que têm a pessoa na `equipe()`. Vazio = o pedido vai direto ao RH
+        (o próprio gestor, quem já é DP/RH -- que analisa os próprios pedidos desde
+        03/12/2026 --, ou setor sem gestor com acesso ativo).
+        """
+        if Funcionario.objects.filter(cls._SEM_INTERMEDIARIO, id=funcionario.id).exists():
+            return cls.objects.none()
+        return cls.gestores_ativos().filter(
+            models.Q(funcionario__setor_id=funcionario.setor_id)
+            | models.Q(funcionario__setores_gerenciados=funcionario.setor_id),
+        ).exclude(funcionario=funcionario).distinct()
+
+    @classmethod
+    def funcionarios_sem_gestor(cls):
+        """O inverso de `gestores_de`, em queryset: de quem o RH analisa os pedidos sem esperar um gestor."""
+        gestores = cls.gestores_ativos()
+        com_gestor = Setor.objects.filter(
+            models.Q(gestor__in=gestores.values('funcionario'))
+            | models.Q(id__in=gestores.values('funcionario__setor')),
+        )
+        return Funcionario.objects.filter(~models.Q(setor__in=com_gestor) | cls._SEM_INTERMEDIARIO)
+
     def funcionarios_que_opera(self):
         """
         De quem esta conta vê a ficha e opera o ponto e a folha: DP/RH, todos;
@@ -562,6 +594,8 @@ class TipoDocumento(models.Model):
 
 class Documento(models.Model):
     STATUS_CHOICES = [
+        # Só o atestado enviado pelo colaborador: passa pelo gestor da equipe antes do RH (28/12/2026).
+        ('pendente_gestor', 'Aguardando gestor'),
         ('pendente', 'Pendente de análise'),
         ('aprovado', 'Aprovado'),
         ('rejeitado', 'Rejeitado'),
@@ -583,7 +617,7 @@ class Documento(models.Model):
         on_delete=models.SET_NULL,
         null=True
     )
-    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='pendente')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pendente')
     motivo_rejeicao = models.TextField(blank=True)
     analisado_por = models.ForeignKey(
         User,
@@ -593,6 +627,11 @@ class Documento(models.Model):
         related_name='documentos_analisados'
     )
     analisado_em = models.DateTimeField(null=True, blank=True)
+    # Atestado: quem da gestão conferiu e encaminhou ao RH.
+    analisado_por_gestor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    analisado_gestor_em = models.DateTimeField(null=True, blank=True)
     # Atestado: o dia a que ele se refere (informado por quem envia). Vazio nos demais documentos.
     data_referencia = models.DateField(null=True, blank=True)
 
@@ -603,8 +642,22 @@ class Documento(models.Model):
     def nome_arquivo(self):
         return os.path.basename(self.arquivo.name)
 
+    @property
+    def aguarda_rh(self):
+        """É a vez do RH: pendente, ou esperando um gestor que não existe mais (o pedido não pode travar)."""
+        return self.status == 'pendente' or (
+            self.status == 'pendente_gestor' and not Usuario.gestores_de(self.funcionario).exists()
+        )
+
     @classmethod
-    def substituir_ou_criar(cls, funcionario, tipo_documento, arquivo, enviado_por, data_referencia=None):
+    def atestados_para_o_gestor(cls, usuario):
+        """Atestados que a equipe enviou e o gestor ainda não encaminhou ao RH; vazio para quem não é gestor."""
+        return cls.objects.filter(status='pendente_gestor', funcionario__in=usuario.equipe())
+
+    @classmethod
+    def substituir_ou_criar(
+        cls, funcionario, tipo_documento, arquivo, enviado_por, data_referencia=None, status='pendente',
+    ):
         documento = None
         if not tipo_documento.permite_varios:
             documento = cls.objects.filter(funcionario=funcionario, tipo_documento=tipo_documento).first()
@@ -615,6 +668,7 @@ class Documento(models.Model):
                 arquivo=arquivo,
                 enviado_por=enviado_por,
                 data_referencia=data_referencia,
+                status=status,
             )
 
         documento.arquivo.delete(save=False)
@@ -622,10 +676,12 @@ class Documento(models.Model):
         documento.enviado_por = enviado_por
         documento.data_upload = timezone.now()
         documento.data_referencia = data_referencia
-        documento.status = 'pendente'
+        documento.status = status
         documento.motivo_rejeicao = ''
         documento.analisado_por = None
         documento.analisado_em = None
+        documento.analisado_por_gestor = None
+        documento.analisado_gestor_em = None
         documento.save()
         return documento
 

@@ -28,6 +28,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Min, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
 from funcionarios.decorators import papel_required
@@ -373,6 +374,10 @@ def periodos_da_justificativa_view(request, justificativa_id):
     """
     justificativa = get_object_or_404(Justificativa, id=justificativa_id, excluida_em__isnull=True)
     voltar = redirect('folha:justificativa', justificativa_id=justificativa.id)
+    # A lixeira do Espelho e cálculo usa o "retirar" daqui e volta para o espelho.
+    proxima = request.POST.get('proxima')
+    if proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+        voltar = redirect(proxima)
     acao = request.POST.get('acao')
     # A linha de quem foi colocado por dias soltos marca todos os períodos dela ("12,13,14").
     marcados = {valor for marcado in request.POST.getlist('periodo') for valor in marcado.split(',') if valor}

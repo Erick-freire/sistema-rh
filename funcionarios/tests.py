@@ -14,6 +14,8 @@ from django.urls import reverse
 from datetime import date, datetime
 from decimal import Decimal
 
+from folha.models import AlteracaoGestor, Fechamento
+
 from .forms import AtestadoForm, MeuPerfilForm, PreCadastroFuncionarioForm
 from .models import (
     Atestado, AvisoFerias, Documento, FichaEPI, Funcionario, ItemCatalogoComodato, ItemComodato, Setor, SolicitacaoSenha,
@@ -1155,7 +1157,10 @@ class LancarAtestadoViewTests(TestCase):
 
         self.assertContains(ficha, 'R$ 2.500,00')
         self.assertContains(ficha, 'Lançar atestado')
-        self.assertEqual(Atestado.objects.get(funcionario=self.funcionario).lancado_por, user_gestor)
+        # O do gestor só vale depois que o RH aprova (28/12/2026).
+        self.assertFalse(Atestado.objects.exists())
+        pedido = AlteracaoGestor.objects.get()
+        self.assertEqual((pedido.tipo, pedido.funcionario, pedido.solicitado_por), ('atestado_lancar', self.funcionario, user_gestor))
 
     def test_colaborador_comum_nao_lanca_atestado_de_terceiros(self):
         self.client.force_login(self.user_colaborador)
@@ -1165,6 +1170,39 @@ class LancarAtestadoViewTests(TestCase):
         })
 
         self.assertFalse(Atestado.objects.filter(funcionario=self.funcionario).exists())
+
+    def _atestado(self):
+        return Atestado.objects.create(
+            funcionario=self.funcionario, data_inicio=date(2026, 8, 5), data_fim=date(2026, 8, 7),
+        )
+
+    def test_rh_exclui_atestado_pela_lixeira_da_ficha(self):
+        atestado = self._atestado()
+        self.client.force_login(self.user_rh)
+        url = reverse('excluir_atestado', args=[atestado.id])
+
+        self.assertContains(self.client.get(reverse('detalhe_funcionario', args=[self.funcionario.id])), url)
+        response = self.client.post(url)
+
+        self.assertRedirects(response, reverse('detalhe_funcionario', args=[self.funcionario.id]))
+        self.assertFalse(Atestado.objects.exists())
+
+    def test_colaborador_comum_nao_exclui_atestado(self):
+        atestado = self._atestado()
+        self.client.force_login(self.user_colaborador)
+
+        self.client.post(reverse('excluir_atestado', args=[atestado.id]))
+
+        self.assertTrue(Atestado.objects.exists())
+
+    def test_nao_exclui_atestado_de_mes_com_folha_fechada(self):
+        atestado = self._atestado()
+        Fechamento.objects.create(competencia=date(2026, 8, 1), status='fechado')
+        self.client.force_login(self.user_rh)
+
+        self.client.post(reverse('excluir_atestado', args=[atestado.id]))
+
+        self.assertTrue(Atestado.objects.exists())
 
 class ServiceWorkerTests(TestCase):
     """

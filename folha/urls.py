@@ -17,6 +17,9 @@ urlpatterns = [
     path('<int:fechamento_id>/planilha.xlsx', views.exportar_xlsx_view, name='exportar_xlsx'),
     path('<int:fechamento_id>/fechamento.pdf', views.exportar_pdf_view, name='exportar_pdf'),
 
+    path('alteracoes/', views.alteracoes_view, name='alteracoes'),
+    path('alteracoes/analisar/', views.analisar_alteracoes_view, name='analisar_alteracoes'),
+
     path('vale-alimentacao/', views.vale_alimentacao_view, name='vale_alimentacao'),
     path('vale-alimentacao/<int:fechamento_id>/', views.vale_alimentacao_view, name='vale_alimentacao_do_mes'),
     path(

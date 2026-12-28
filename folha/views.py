@@ -17,10 +17,10 @@ from funcionarios.decorators import papel_required
 from funcionarios.models import MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.utils import formatar_moeda
 
-from . import colunas, exportacao, premios, services
+from . import aprovacao, colunas, exportacao, premios, services
 from .forms import RegraPremioForm, RegraProgramaForm, RegraSafraForm
 from .models import (
-    AlteracaoCelula, Fechamento, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra, RegraPremio,
+    AlteracaoCelula, AlteracaoGestor, Fechamento, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra, RegraPremio,
     RegraPremioPrograma, RegraPremioSafra, normalizar_cargo,
 )
 
@@ -54,12 +54,19 @@ def _rastro(alteracao):
     except (AttributeError, Usuario.DoesNotExist):
         pass
     acao = {'SIM': 'marcou', 'NÃO': 'desmarcou'}.get(alteracao.valor_novo, f'mudou para {alteracao.valor_novo or "em branco"}')
-    return f'{quem} {acao} em {timezone.localtime(alteracao.alterado_em):%d/%m %H:%M}'
+    aprovacao_do_rh = f', aprovado por {_quem(alteracao.aprovado_por)}' if alteracao.aprovado_por_id else ''
+    return f'{quem} {acao} em {timezone.localtime(alteracao.alterado_em):%d/%m %H:%M}{aprovacao_do_rh}'
 
 
-def _celula(linha, coluna, alteracao=None):
-    """`alteracao`: a última `AlteracaoCelula` desta célula, se houver -- vira o texto do mouse."""
+def _celula(linha, coluna, alteracao=None, pendente=None, para_gestor=False):
+    """
+    `alteracao`: a última `AlteracaoCelula` desta célula, se houver -- vira o texto
+    do mouse. `pendente`: a `AlteracaoGestor` que espera o RH, mostrada ao lado do
+    valor atual. `para_gestor`: trava o que o RH/DP definiu.
+    """
     celula = {
+        'pendente': pendente,
+        'do_rh': para_gestor and aprovacao.alteracao_do_rh(alteracao),
         'coluna': coluna,
         'texto': colunas.exibir_da_linha(linha, coluna),
         'marcado': bool(colunas.valor_bruto(linha, coluna)) if coluna.tipo in ('sim', 'sim_nao') else False,
@@ -79,7 +86,11 @@ def _celula(linha, coluna, alteracao=None):
             f'Alterado por {_quem(alteracao.alterado_por)} em {quando:%d/%m %H:%M} '
             f'(antes: {alteracao.valor_anterior or "em branco"}).'
         )
+        if alteracao.aprovado_por_id:
+            rastro += f' Aprovado por {_quem(alteracao.aprovado_por)}.'
         celula['titulo'] = f"{celula['titulo']} {rastro}".strip()
+    if celula['do_rh']:
+        celula['titulo'] += ' Definido pelo RH: para mudar, fale com o RH.'
     return celula
 
 
@@ -88,7 +99,7 @@ def _ultimas_alteracoes(linhas):
     ultimas = {}
     alteracoes = (
         AlteracaoCelula.objects.filter(linha__in=linhas)
-        .select_related('alterado_por__usuario__funcionario')
+        .select_related('alterado_por__usuario__funcionario', 'aprovado_por__usuario__funcionario')
         .order_by('-alterado_em', '-id')
     )
     for alteracao in alteracoes:
@@ -96,8 +107,17 @@ def _ultimas_alteracoes(linhas):
     return ultimas
 
 
-# O gestor opera a folha da equipe dele como o RH (lança, corrige, recalcula,
-# inclui e remove), só nas linhas da equipe (`Usuario.equipe`). Abrir, fechar,
+def _celulas_pendentes(linhas):
+    """{(linha_id, campo): AlteracaoGestor} que esperam o RH nas linhas da grade."""
+    return {
+        (alteracao.linha_id, alteracao.dados['campo']): alteracao
+        for alteracao in AlteracaoGestor.objects.filter(linha__in=linhas, tipo='celula', status='pendente')
+    }
+
+
+# O gestor opera a folha da equipe dele nas mesmas telas do RH (lança, corrige,
+# recalcula, inclui e remove), só nas linhas da equipe (`Usuario.equipe`), e o
+# que ele muda espera a aprovação do RH (`folha.aprovacao`). Abrir, fechar,
 # reabrir, excluir, baixar o arquivo da contabilidade e as regras de prêmios
 # valem para a empresa toda e continuam só com o DP/RH.
 
@@ -203,10 +223,18 @@ def detalhe_fechamento_view(request, fechamento_id):
         request.user.usuario.funcionarios_que_altera()
         .filter(id__in=[linha.funcionario_id for linha in linhas]).values_list('id', flat=True)
     )
+    esperando_rh = {} if pendentes else _celulas_pendentes(linhas)
+    para_gestor = aprovacao.precisa_do_rh(request.user)
     grade = [] if pendentes else [
         {
             'linha': linha,
-            'celulas': [_celula(linha, coluna, ultimas.get((linha.id, coluna.campo))) for coluna in colunas.COLUNAS],
+            'celulas': [
+                _celula(
+                    linha, coluna, ultimas.get((linha.id, coluna.campo)), esperando_rh.get((linha.id, coluna.campo)),
+                    para_gestor,
+                )
+                for coluna in colunas.COLUNAS
+            ],
             'avisos': services.avisos(linha),
             'editavel': linha.funcionario_id in alteraveis,
         }
@@ -228,7 +256,16 @@ def detalhe_fechamento_view(request, fechamento_id):
         ),
         'anterior': services.fechamento_anterior(fechamento.competencia),
         'mes_em_andamento': fim >= timezone.localdate(),
+        'alteracoes_a_aprovar': _total_a_aprovar(request, fechamento),
     })
+
+
+def _total_a_aprovar(request, fechamento):
+    """Quantas alterações de gestores esperam o RH neste fechamento; para o gestor, só as dele."""
+    alteracoes, _ = aprovacao.pendentes_do_fechamento(fechamento)
+    if aprovacao.precisa_do_rh(request.user):
+        alteracoes = alteracoes.filter(solicitado_por=request.user)
+    return alteracoes.count()
 
 
 @login_required
@@ -237,7 +274,8 @@ def detalhe_fechamento_view(request, fechamento_id):
 def salvar_celula_view(request, linha_id):
     """
     Grava uma célula da grade (a tela salva cada célula assim que o RH sai dela)
-    e guarda no histórico quem mudou, o valor antigo e o novo.
+    e guarda no histórico quem mudou, o valor antigo e o novo. Do gestor, o valor
+    novo fica pendente ao lado do atual até o RH aprovar.
     """
     linha = _linha_ou_404(request, linha_id)
     if not request.user.usuario.pode_alterar_ponto_e_folha_de(linha.funcionario):
@@ -248,28 +286,24 @@ def salvar_celula_view(request, linha_id):
     if coluna is None or not coluna.editavel:
         return JsonResponse({'erro': 'Coluna inválida.'}, status=400)
 
-    antes = colunas.exibir_da_linha(linha, coluna)
+    valor = request.POST.get('valor', '')
+    para_gestor = aprovacao.precisa_do_rh(request.user)
+    pendente = None
     try:
-        colunas.gravar(linha, coluna, request.POST.get('valor', ''))
+        if para_gestor:
+            if aprovacao.celula_do_rh(linha, coluna.campo):
+                return JsonResponse({'erro': aprovacao.MENSAGEM_DO_RH}, status=403)
+            pendente = aprovacao.registrar_celula(request.user, linha, coluna, valor)
+            alteracao = AlteracaoCelula.objects.filter(linha=linha, campo=coluna.campo).first()
+        else:
+            with transaction.atomic():
+                alteracao = services.gravar_celula(linha, coluna, valor, request.user)
+                aprovacao.superar(linha.funcionario, [aprovacao.chave_da_celula(linha, coluna.campo)], request.user)
     except colunas.ValorInvalido as erro:
         return JsonResponse({'erro': str(erro)}, status=400)
-    if coluna.tipo == 'vale_transporte' and (linha.vt_seis_porcento or linha.vt_valor):
-        if services.nao_usa_vale_transporte(linha.funcionario):
-            return JsonResponse(
-                {'erro': f'{linha.nome} informou que não usa vale-transporte: não pode ter desconto.'}, status=400,
-            )
-    # Só a(s) coluna(s) da célula: outra pessoa pode estar editando outra célula da mesma linha.
-    campos = ['vt_seis_porcento', 'vt_valor'] if coluna.tipo == 'vale_transporte' else [coluna.campo]
-    linha.save(update_fields=campos)
-
-    depois = colunas.exibir_da_linha(linha, coluna)
-    alteracao = None
-    if depois != antes:
-        alteracao = AlteracaoCelula.objects.create(
-            linha=linha, campo=coluna.campo, valor_anterior=antes, valor_novo=depois, alterado_por=request.user,
-        )
-    celula = _celula(linha, coluna, alteracao)
+    celula = _celula(linha, coluna, alteracao, pendente, para_gestor)
     return JsonResponse({
+        'pendente': _texto_pendente(pendente),
         'texto': celula['texto'],
         'marcado': celula['marcado'],
         'editado': celula['editado'],
@@ -277,6 +311,11 @@ def salvar_celula_view(request, linha_id):
         'rastro': _rastro(alteracao),
         'avisos': services.avisos(linha),
     })
+
+
+def _texto_pendente(alteracao):
+    """O valor que o gestor pediu, ao lado do atual: '→ 150,00' (vazio se nada espera o RH)."""
+    return f'→ {alteracao.valor_novo or "em branco"}' if alteracao else ''
 
 
 @login_required
@@ -335,7 +374,14 @@ def incluir_funcionario_view(request, fechamento_id):
         messages.error(request, 'Selecione um funcionário ativo.')
     elif fechamento.linhas.filter(funcionario=funcionario).exists():
         messages.info(request, f'{funcionario.nome} já está neste fechamento.')
+    elif aprovacao.precisa_do_rh(request.user):
+        aprovacao.registrar(
+            request.user, 'linha_incluir', funcionario, aprovacao.chave_da_linha(fechamento),
+            f'Incluir em {fechamento.competencia_extenso}', valor_anterior='fora', valor_novo='incluir', fechamento=fechamento,
+        )
+        messages.success(request, f'Inclusão de {funcionario.nome} enviada ao RH para aprovação.')
     else:
+        aprovacao.superar(funcionario, [aprovacao.chave_da_linha(fechamento)], request.user)
         services.nova_linha(fechamento, funcionario, services.linha_anterior(fechamento, funcionario))
         messages.success(request, f'{funcionario.nome} incluído(a) no fechamento.')
     return redirect('folha:detalhe', fechamento_id=fechamento.id)
@@ -352,7 +398,16 @@ def remover_linha_view(request, linha_id):
     bloqueio = _bloqueado_se_fechado(request, linha.fechamento)
     if bloqueio:
         return bloqueio
-    linha.delete()
+    if aprovacao.precisa_do_rh(request.user):
+        aprovacao.registrar(
+            request.user, 'linha_remover', linha.funcionario, aprovacao.chave_da_linha(linha.fechamento),
+            f'Remover de {linha.fechamento.competencia_extenso}', valor_anterior='no fechamento', valor_novo='remover',
+            fechamento=linha.fechamento,
+        )
+        messages.success(request, f'Remoção de {linha.nome} enviada ao RH para aprovação.')
+        return redirect('folha:detalhe', fechamento_id=linha.fechamento_id)
+    aprovacao.superar(linha.funcionario, [aprovacao.chave_da_linha(linha.fechamento)], request.user)
+    aprovacao.remover_linha(linha, request.user)
     messages.success(request, f'{linha.nome} removido(a) deste fechamento.')
     return redirect('folha:detalhe', fechamento_id=linha.fechamento_id)
 
@@ -366,8 +421,29 @@ def fechar_fechamento_view(request, fechamento_id):
     if bloqueio:
         return bloqueio
     if fechamento.aberto:
+        # Nada que um gestor mandou pode ficar sem resposta: depois de fechado, não daria mais para aplicar.
+        alteracoes, pedidos = aprovacao.pendentes_do_fechamento(fechamento)
+        if alteracoes.exists() or pedidos.exists():
+            partes = []
+            if alteracoes.exists():
+                partes.append(f'{alteracoes.count()} alteração(ões) de gestores')
+            if pedidos.exists():
+                partes.append(f'{pedidos.count()} correção(ões) de ponto já aprovadas pelo gestor')
+            messages.error(
+                request,
+                f'Não dá para fechar {fechamento.competencia_extenso}: {" e ".join(partes)} esperando o RH. '
+                'Aprove ou rejeite antes.',
+            )
+            return redirect('folha:alteracoes' if alteracoes.exists() else 'ponto:ajustes_pendentes')
         services.fechar(fechamento, request.user)
         messages.success(request, f'Fechamento de {fechamento.competencia_extenso} fechado. Os valores estão travados.')
+        com_o_gestor = aprovacao.pedidos_com_o_gestor(fechamento).count()
+        if com_o_gestor:
+            messages.warning(
+                request,
+                f'{com_o_gestor} pedido(s) de correção de ponto do mês ainda estavam com o gestor. '
+                'Para aprovar algum deles, é preciso reabrir o fechamento.',
+            )
     return redirect('folha:detalhe', fechamento_id=fechamento.id)
 
 
@@ -380,6 +456,66 @@ def reabrir_fechamento_view(request, fechamento_id):
         services.reabrir(fechamento)
         messages.success(request, f'Fechamento de {fechamento.competencia_extenso} reaberto para edição.')
     return redirect('folha:detalhe', fechamento_id=fechamento.id)
+
+
+# ---------- Alterações dos gestores ----------
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+def alteracoes_view(request):
+    """
+    O que os gestores mudaram no ponto e na folha: o RH/DP aprova ou rejeita, uma
+    a uma ou em lote. O gestor vê as próprias, com a resposta do RH.
+    """
+    para_gestor = aprovacao.precisa_do_rh(request.user)
+    alteracoes = AlteracaoGestor.objects.select_related(
+        'funcionario__setor', 'fechamento', 'linha__fechamento', 'solicitado_por__usuario__funcionario',
+        'analisado_por__usuario__funcionario',
+    )
+    if para_gestor:
+        alteracoes = alteracoes.filter(solicitado_por=request.user)
+    pendentes = list(alteracoes.filter(status='pendente').order_by('solicitado_por', 'funcionario__nome', 'id'))
+    for alteracao in pendentes:
+        alteracao.quem = _quem(alteracao.solicitado_por)
+        # O automático pode ter mudado num recálculo depois do pedido: mostra o que vale agora.
+        if alteracao.tipo == 'celula' and alteracao.linha is not None:
+            coluna = colunas.COLUNAS_POR_CAMPO[alteracao.dados['campo']]
+            alteracao.valor_anterior = colunas.exibir_da_linha(alteracao.linha, coluna)
+    analisadas = list(alteracoes.exclude(status='pendente').order_by('-analisado_em', '-id')[:50])
+    for alteracao in analisadas:
+        alteracao.quem = _quem(alteracao.solicitado_por)
+        alteracao.quem_analisou = _quem(alteracao.analisado_por)
+    return render(request, 'folha/alteracoes.html', {
+        'pendentes': pendentes,
+        'analisadas': analisadas,
+        'pode_aprovar': not para_gestor,
+    })
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def analisar_alteracoes_view(request):
+    """`um` = o botão de uma linha; senão, as marcadas (`alteracao`). `acao`: aprovar ou rejeitar (com motivo)."""
+    acao, _, um = request.POST.get('acao', '').partition(':')
+    ids = [valor for valor in ([um] if um else request.POST.getlist('alteracao')) if valor.isdigit()]
+    motivo = ' '.join(request.POST.get('motivo', '').split())
+    if not ids:
+        messages.error(request, 'Marque pelo menos uma alteração.')
+    elif acao == 'aprovar':
+        aprovadas, erros = aprovacao.aprovar_em_lote(ids, request.user)
+        if aprovadas:
+            messages.success(request, f'{len(aprovadas)} alteração(ões) aprovada(s). Já valem no ponto e na folha.')
+        for alteracao, erro in erros[:10]:
+            messages.error(request, f'{alteracao.funcionario.nome}, {alteracao.descricao}: {erro}')
+        if len(erros) > 10:
+            messages.error(request, f'E mais {len(erros) - 10} que não puderam ser aplicadas e continuam na lista.')
+    elif acao == 'rejeitar' and not motivo:
+        messages.error(request, 'Informe o motivo da rejeição: o gestor recebe esse texto.')
+    elif acao == 'rejeitar':
+        rejeitadas = aprovacao.rejeitar_em_lote(ids, request.user, motivo)
+        messages.success(request, f'{len(rejeitadas)} alteração(ões) rejeitada(s). Nada mudou no ponto nem na folha.')
+    return redirect('folha:alteracoes')
 
 
 @login_required
@@ -471,6 +607,8 @@ def vale_alimentacao_view(request, fechamento_id=None):
     pendentes = sum(1 for linha in linhas if linha.ponto_pendente)
     coluna = colunas.COLUNAS_POR_CAMPO[CAMPO_VA]
     ultimas = {} if pendentes else _ultimas_alteracoes(linhas)
+    esperando_rh = {} if pendentes else _celulas_pendentes(linhas)
+    para_gestor = aprovacao.precisa_do_rh(request.user)
     alteraveis = set(
         request.user.usuario.funcionarios_que_altera()
         .filter(id__in=[linha.funcionario_id for linha in linhas]).values_list('id', flat=True)
@@ -478,7 +616,9 @@ def vale_alimentacao_view(request, fechamento_id=None):
     lista = [] if pendentes else [
         {
             'linha': linha,
-            'celula': _celula(linha, coluna, ultimas.get((linha.id, CAMPO_VA))),
+            'celula': _celula(
+                linha, coluna, ultimas.get((linha.id, CAMPO_VA)), esperando_rh.get((linha.id, CAMPO_VA)), para_gestor,
+            ),
             'rastro': _rastro(ultimas.get((linha.id, CAMPO_VA))),
             'perderia': _sem_va_pela_regra(linha),
             'editavel': linha.funcionario_id in alteraveis,

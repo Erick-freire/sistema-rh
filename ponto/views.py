@@ -18,11 +18,14 @@ from django.views.decorators.http import require_POST
 from funcionarios import notificacoes
 from funcionarios.decorators import papel_required
 from funcionarios.forms import AtestadoForm
-from funcionarios.models import MENSAGEM_ALTERACAO_RESTRITA, Usuario
+from funcionarios.models import Documento, MENSAGEM_ALTERACAO_RESTRITA, Usuario
 from funcionarios.perfis import usuario_de
+from folha import aprovacao
+from folha.models import AlteracaoGestor, competencias_fechadas
+from folha.services import recalcular_ao_abrir
 
 from . import edicao_espelho, espelho_pdf, miniatura_horario, services
-from .calculos import MAX_PARES_EXIBIDOS, calcular_periodo, situacao_do_dia, valores_do_periodo
+from .calculos import _Evento, MAX_PARES_EXIBIDOS, calcular_periodo, situacao_do_dia, valores_do_periodo
 from .forms import (
     AjustarMarcacaoForm, DIAS_SEMANA_INICIAIS, EquipamentoForm, ExportarEspelhoForm, FeriadoForm,
     FuncionarioJornadaForm, HorarioDiaFormSet, HorarioForm, MENSAGEM_PERIODO_LONGO, RejeitarAjusteForm,
@@ -382,7 +385,7 @@ def ajustar_marcacao_view(request, funcionario_id, data):
     A `data` da URL é a linha do espelho (dia em que o turno começou) e só
     serve de sugestão: o ajuste guarda a data e a hora REAIS da batida, que o
     RH confirma ou troca no formulário. O gestor lança do mesmo jeito, só
-    para a equipe dele.
+    para a equipe dele, e o lançamento espera a aprovação do RH.
     """
     funcionario = get_object_or_404(_funcionarios_permitidos(request), id=funcionario_id)
     data_convertida = date.fromisoformat(data)
@@ -425,8 +428,33 @@ def ajustar_marcacao_view(request, funcionario_id, data):
                 messages.error(request, edicao_espelho.mensagem_horario_repetido(momento))
                 return redirect(url_voltar)
 
-            # Lançado direto pelo RH ou pelo gestor: já sai aprovado, sem passar
-            # por fila de solicitação. Quem lançou fica em `analisado_por`.
+            # A linha do espelho e a data real podem cair em meses diferentes (saída da madrugada do dia 1º).
+            bloqueio = edicao_espelho.bloqueio_de_mes_fechado(data_convertida, ajuste.data)
+            if bloqueio:
+                messages.error(request, bloqueio)
+                return redirect(url_voltar)
+
+            chave = f'batida:l:{ajuste.data:%Y-%m-%d}:{ajuste.tipo_evento}'
+            evento = None
+            if marcacao_original:
+                evento = _Evento(momento=marcacao_original.momento, manual=False, marcacao_id=marcacao_original.id)
+                chave = edicao_espelho.chave_da_caixa(evento, data_convertida, None)
+            if aprovacao.precisa_do_rh(request.user):
+                aprovacao.registrar_batida(
+                    request.user, funcionario,
+                    edicao_espelho.Operacao('lancar', evento, ajuste.tipo_evento, momento),
+                    ajuste.motivo[:500], dia=data_convertida, chave=chave,
+                )
+                messages.success(
+                    request,
+                    f'Ajuste de ponto de {funcionario.nome} enviado ao RH: {ajuste.get_tipo_evento_display()} às '
+                    f'{ajuste.horario_ajustado:%H:%M} de {ajuste.data:%d/%m/%Y}. Só vale depois da aprovação.',
+                )
+                return redirect(url_voltar)
+            aprovacao.superar(funcionario, [chave], request.user)
+
+            # Lançado direto pelo RH/DP: já sai aprovado, sem passar por fila.
+            # Quem lançou fica em `analisado_por`.
             ajuste.usuario = request.user
             ajuste.status = 'aprovado'
             ajuste.solicitado_por = request.user
@@ -489,6 +517,9 @@ def listar_calculo_view(request):
     atestados = []
     justificativas_do_periodo = []
     numeros_dos_pares = []
+    alteracoes_pendentes = []
+    extras = {'do_rh': set()}
+    meses_fechados = set()
 
     filtro = request.GET.get('filtro') or 'funcionario'
     if funcionario_id and filtro == 'funcionario' and periodo_ok:
@@ -507,8 +538,16 @@ def listar_calculo_view(request):
         numeros_dos_pares = list(range(1, resultado['pares_no_periodo'] + 1))
         # Caixas de texto das batidas; depois de um "Salvar" com erro, voltam com o que foi digitado.
         digitados = request.session.pop(_chave_digitados(funcionario), {})
+        alteracoes_pendentes = list(aprovacao.pendentes_do_periodo(funcionario, data_inicio, data_fim))
+        for alteracao in alteracoes_pendentes:
+            alteracao.quem = _nome_de_quem_lancou(alteracao.solicitado_por)
+        extras = _situacao_das_caixas(request, funcionario, alteracoes_pendentes)
+        meses_fechados = _meses_fechados(data_inicio, data_fim)
         for dia in resultado['dias']:
-            dia['celulas'] = edicao_espelho.celulas_do_dia(dia, digitados)
+            dia['mes_fechado'] = dia['data'].replace(day=1) in meses_fechados
+            dia['celulas'] = edicao_espelho.celulas_do_dia(
+                dia, digitados, mes_fechado=dia['mes_fechado'], **extras,
+            )
         for item in resultado['totais']['trocas_de_dia']:
             item['troca'].lancado_por_nome = _nome_de_quem_lancou(item['troca'].lancado_por)
 
@@ -591,7 +630,24 @@ def listar_calculo_view(request):
         'pode_alterar': bool(funcionario) and usuario.pode_alterar_ponto_e_folha_de(funcionario),
         'motivo_padrao': edicao_espelho.MOTIVO_PADRAO,
         'espelho_setor': espelho_setor,
+        'alteracoes_pendentes': alteracoes_pendentes,
+        'depende_do_rh': aprovacao.precisa_do_rh(request.user),
+        'ajustes_do_rh': extras['do_rh'],
+        'tem_mes_fechado': bool(meses_fechados),
     })
+
+
+def _situacao_das_caixas(request, funcionario, pendentes):
+    """Para `edicao_espelho.celulas_do_dia`: o que espera o RH e o que o gestor não pode mudar."""
+    return {
+        'pendentes': {alteracao.chave: alteracao for alteracao in pendentes},
+        'do_rh': aprovacao.ajustes_do_rh(funcionario) if aprovacao.precisa_do_rh(request.user) else set(),
+    }
+
+
+def _meses_fechados(data_inicio, data_fim):
+    """Competências (dia 1º) com a folha fechada no período: nelas o espelho é só leitura."""
+    return set(competencias_fechadas((data_inicio, data_fim)).values_list('competencia', flat=True))
 
 
 def _chave_digitados(funcionario):
@@ -615,9 +671,14 @@ def salvar_espelho_view(request, funcionario_id):
     if bloqueio:
         return bloqueio
 
-    salvas, erros = edicao_espelho.salvar_batidas(
-        funcionario, request.POST, request.user, request.POST.get('motivo', '')[:500],
-    )
+    operacoes, erros = edicao_espelho.conferir_batidas(funcionario, request.POST)
+    para_gestor = aprovacao.precisa_do_rh(request.user)
+    if para_gestor and not erros:
+        erros = aprovacao.erros_de_batida_do_rh(funcionario, operacoes)
+    if not erros:
+        with transaction.atomic():
+            aprovacao.salvar_batidas(request.user, funcionario, operacoes, request.POST.get('motivo', '')[:500])
+    salvas = len(operacoes)
     if erros:
         request.session[_chave_digitados(funcionario)] = {
             chave: valor for chave, valor in request.POST.items() if chave.startswith('b_')
@@ -625,6 +686,12 @@ def salvar_espelho_view(request, funcionario_id):
         for erro in erros:
             messages.error(request, erro)
         messages.error(request, 'Nada foi salvo. O que você digitou continua na tela: corrija e salve de novo.')
+    elif salvas and para_gestor:
+        messages.success(
+            request,
+            f'{salvas} alteraç{"ões" if salvas > 1 else "ão"} de batida de {funcionario.nome} '
+            f'enviada{"s" if salvas > 1 else ""} ao RH. Só vale{"m" if salvas > 1 else ""} depois da aprovação.',
+        )
     elif salvas:
         messages.success(
             request,
@@ -650,6 +717,28 @@ def excluir_ajuste_view(request, ajuste_id):
     bloqueio = _bloqueio_se_nao_altera(request, ajuste.funcionario, voltar)
     if bloqueio:
         return bloqueio
+    dia = edicao_espelho.dia_do_espelho(ajuste.funcionario, ajuste.data, ajuste.tipo_evento, ajuste_id=ajuste.id)
+    fechado = edicao_espelho.bloqueio_de_mes_fechado(dia)
+    if fechado:
+        messages.error(request, fechado)
+        return redirect(voltar)
+    momento = timezone.make_aware(datetime.combine(ajuste.data, ajuste.horario_ajustado))
+    operacao = edicao_espelho.Operacao(
+        'remover', _Evento(momento=momento, manual=True, ajuste_id=ajuste.id), None, None, dia,
+    )
+    if aprovacao.precisa_do_rh(request.user):
+        erros = aprovacao.erros_de_batida_do_rh(ajuste.funcionario, [operacao])
+        if erros:
+            messages.error(request, erros[0])
+        else:
+            aprovacao.registrar_batida(request.user, ajuste.funcionario, operacao)
+            messages.success(
+                request,
+                f'Exclusão do lançamento das {ajuste.horario_ajustado:%H:%M} de {ajuste.data:%d/%m/%Y} enviada ao RH. '
+                'Só vale depois da aprovação.',
+            )
+        return redirect(voltar)
+    aprovacao.superar(ajuste.funcionario, [edicao_espelho.chave_da_caixa(operacao.evento, dia, None)], request.user)
     edicao_espelho.remover_ajuste(ajuste, request.user)
     messages.success(
         request,
@@ -686,11 +775,14 @@ def salvar_espelho_setor_view(request, setor_id):
     erros = []
     if len(pessoas) != len(ids):
         erros.append(MENSAGEM_ALTERACAO_RESTRITA)
+    para_gestor = aprovacao.precisa_do_rh(request.user)
     conferidos = []
     for funcionario in pessoas:
         operacoes, erros_da_pessoa = edicao_espelho.conferir_batidas(
             funcionario, request.POST, edicao_espelho.prefixo_do_funcionario(funcionario),
         )
+        if para_gestor:
+            erros_da_pessoa = erros_da_pessoa + aprovacao.erros_de_batida_do_rh(funcionario, operacoes)
         erros += [f'{funcionario.nome} — {erro}' for erro in erros_da_pessoa]
         if operacoes:
             conferidos.append((funcionario, operacoes))
@@ -706,12 +798,14 @@ def salvar_espelho_setor_view(request, setor_id):
         motivo = request.POST.get('motivo', '')[:500]
         with transaction.atomic():
             for funcionario, operacoes in conferidos:
-                edicao_espelho.gravar_batidas(funcionario, operacoes, request.user, motivo)
+                aprovacao.salvar_batidas(request.user, funcionario, operacoes, motivo)
         total = sum(len(operacoes) for _, operacoes in conferidos)
+        feito = 'enviada' if para_gestor else 'salva'
         messages.success(
             request,
-            f'{total} alteraç{"ões" if total > 1 else "ão"} de batida salva{"s" if total > 1 else ""} '
-            f'({len(conferidos)} pessoa{"s" if len(conferidos) > 1 else ""}).',
+            f'{total} alteraç{"ões" if total > 1 else "ão"} de batida {feito}{"s" if total > 1 else ""} '
+            f'({len(conferidos)} pessoa{"s" if len(conferidos) > 1 else ""})'
+            + (' ao RH. Só valem depois da aprovação.' if para_gestor else '.'),
         )
     else:
         messages.warning(request, 'Nenhuma batida foi alterada.')
@@ -745,8 +839,10 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
     )
     # Depois de um "Salvar" com erro, as caixas voltam com o que foi digitado.
     digitados = request.session.pop(_chave_digitados_setor(setor), {})
+    mes_fechado = bool(_meses_fechados(dia, dia))
     linhas = []
     for funcionario in pessoas:
+        extras = _situacao_das_caixas(request, funcionario, aprovacao.pendentes_do_periodo(funcionario, dia, dia))
         resultado_dia = calcular_periodo(funcionario, dia, dia)['dias'][0]
         texto, cor, _ = situacao_do_dia(resultado_dia, hoje)
         if resultado_dia['dia_falta']:
@@ -766,7 +862,13 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
             'pode_alterar': funcionario.id in alteraveis,
             'celulas': edicao_espelho.celulas_do_dia(
                 resultado_dia, digitados, edicao_espelho.prefixo_do_funcionario(funcionario),
+                mes_fechado=mes_fechado, **extras,
             ),
+            'ajustes_do_rh': extras['do_rh'],
+            'outras_pendentes': [
+                alteracao for alteracao in extras['pendentes'].values()
+                if alteracao.tipo != 'batida' or alteracao.chave.startswith('batida:l:')
+            ],
         })
 
     def url_do_dia(outro_dia):
@@ -786,6 +888,7 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
     return {
         'setor': setor,
         'dia': dia,
+        'mes_fechado': mes_fechado,
         'linhas': linhas,
         'numeros_dos_pares': range(1, MAX_PARES_EXIBIDOS + 1),
         'algum_alteravel': bool(alteraveis),
@@ -845,6 +948,21 @@ def atribuir_jornada_view(request, funcionario_id):
             data_inicio = form.cleaned_data['data_inicio']
             horario = form.cleaned_data['horario']
             data_formatada = data_inicio.strftime('%d/%m/%Y')
+            chave = f'jornada:{data_inicio:%Y-%m-%d}'
+            if aprovacao.precisa_do_rh(request.user):
+                vigente = FuncionarioJornada.vigente_em(funcionario, data_inicio)
+                aprovacao.registrar(
+                    request.user, 'jornada', funcionario, chave, f'Jornada a partir de {data_formatada}',
+                    valor_anterior=str(vigente.horario) if vigente else 'sem jornada', valor_novo=str(horario),
+                    data_inicio=data_inicio, dados={'horario_id': horario.id},
+                )
+                messages.success(
+                    request,
+                    f'Jornada de {funcionario.nome} a partir de {data_formatada} (horário {horario}) enviada ao RH. '
+                    'Só vale depois da aprovação.',
+                )
+                return _depois_da_jornada(request, funcionario)
+            aprovacao.superar(funcionario, [chave], request.user)
             # Só pode haver uma jornada por funcionário por data (constraint do
             # model). Mandar a mesma data de novo é o jeito de corrigir um horário
             # escolhido errado: troca o horário daquela jornada em vez de dar erro.
@@ -867,6 +985,10 @@ def atribuir_jornada_view(request, funcionario_id):
         else:
             messages.error(request, 'Não foi possível salvar: confira o horário e a data informados.')
 
+    return _depois_da_jornada(request, funcionario)
+
+
+def _depois_da_jornada(request, funcionario):
     proxima = request.POST.get('proxima')
     if proxima and url_has_allowed_host_and_scheme(proxima, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(proxima)
@@ -994,10 +1116,16 @@ def solicitar_ajuste_ponto_view(request):
             ajuste.funcionario = funcionario
             ajuste.usuario = request.user
             ajuste.solicitado_por = request.user
-            ajuste.status = 'pendente'
+            # O gestor analisa primeiro e depois o RH confirma; quem não tem gestor vai direto ao RH.
+            tem_gestor = Usuario.gestores_de(funcionario).exists()
+            ajuste.status = 'pendente' if tem_gestor else 'pendente_rh'
             ajuste.save()
             notificacoes.ajuste_ponto_solicitado(ajuste)
-            messages.success(request, 'Solicitação enviada. Acompanhe em "Meus Ajustes" -- o RH ou o gestor do seu setor vai analisar.')
+            messages.success(
+                request,
+                'Solicitação enviada. Acompanhe em "Meus Ajustes" -- '
+                + ('o seu gestor analisa e, depois, o RH confirma.' if tem_gestor else 'o RH vai analisar.'),
+            )
             return redirect('ponto:meus_ajustes')
     else:
         inicial = {
@@ -1030,7 +1158,8 @@ def meus_ajustes_view(request):
 # as batidas de quem trabalha nos setores dele (`Usuario.equipe`). E opera o
 # ponto da equipe como o RH: corrige batidas e analisa os pedidos de ajuste
 # nas mesmas telas (Espelho e cálculo, Ajustes pendentes), que só mostram a
-# equipe dele (`Usuario.funcionarios_que_opera`).
+# equipe dele (`Usuario.funcionarios_que_opera`). O que ele muda ou aprova só
+# vale depois que o RH aprova (`folha.aprovacao` e `AjustePonto.para_analisar`).
 
 def _funcionarios_da_equipe(usuario):
     return usuario.equipe().filter(status='ativo').select_related('setor').order_by('nome')
@@ -1109,7 +1238,21 @@ def lancar_troca_de_dia_view(request, funcionario_id):
         return _voltar_para(request, espelho)
 
     form = TrocaDeDiaForm(request.POST, funcionario=funcionario)
-    if form.is_valid():
+    if form.is_valid() and aprovacao.precisa_do_rh(request.user):
+        falta, compensa = form.cleaned_data['data_falta'], form.cleaned_data['data_compensacao']
+        aprovacao.registrar(
+            request.user, 'troca_lancar', funcionario, f'troca:{falta:%Y-%m-%d}',
+            f'Compensação da falta de {falta:%d/%m/%Y}', valor_novo=f'compensa em {compensa:%d/%m/%Y}',
+            motivo=form.cleaned_data['motivo'], data_inicio=min(falta, compensa), data_fim=max(falta, compensa),
+            dados={'data_falta': falta.isoformat(), 'data_compensacao': compensa.isoformat()},
+        )
+        messages.success(
+            request,
+            f'Compensação de {funcionario.nome} ({falta:%d/%m/%Y}, a pagar em {compensa:%d/%m/%Y}) enviada ao RH. '
+            'Só vale depois da aprovação.',
+        )
+    elif form.is_valid():
+        aprovacao.superar(funcionario, [f"troca:{form.cleaned_data['data_falta']:%Y-%m-%d}"], request.user)
         troca = form.save(commit=False)
         troca.funcionario = funcionario
         troca.lancado_por = request.user
@@ -1142,6 +1285,25 @@ def excluir_troca_de_dia_view(request, troca_id):
         messages.error(request, bloqueio)
         return _voltar_para(request, espelho)
 
+    chave = f'troca:{troca.data_falta:%Y-%m-%d}'
+    if aprovacao.precisa_do_rh(request.user):
+        if aprovacao.foi_o_rh(troca.lancado_por):
+            messages.error(request, 'Esta compensação foi lançada pelo RH. Para excluir, fale com o RH.')
+            return _voltar_para(request, espelho)
+        dias = sorted((troca.data_falta, troca.data_compensacao))
+        aprovacao.registrar(
+            request.user, 'troca_excluir', funcionario, chave, f'Compensação da falta de {troca.data_falta:%d/%m/%Y}',
+            valor_anterior=f'compensa em {troca.data_compensacao:%d/%m/%Y}', valor_novo='excluir',
+            data_inicio=dias[0], data_fim=dias[1], dados={'troca_id': troca.id},
+        )
+        messages.success(
+            request,
+            f'Exclusão da compensação de {funcionario.nome} em {troca.data_falta:%d/%m/%Y} enviada ao RH. '
+            'Só vale depois da aprovação.',
+        )
+        return _voltar_para(request, espelho)
+    aprovacao.superar(funcionario, [chave], request.user)
+
     troca.delete()
     messages.success(
         request,
@@ -1168,9 +1330,14 @@ def _pendencias_do_dia(request, dia, setor=None):
 
     # Pedido do colaborador ainda na fila para este dia: o RH vê antes de lançar em dobro.
     com_pedido = set(
-        AjustePonto.objects.filter(status='pendente', data=dia, funcionario__in=pessoas)
+        AjustePonto.objects.filter(status__in=AjustePonto.STATUS_EM_ANALISE, data=dia, funcionario__in=pessoas)
         .values_list('funcionario_id', flat=True)
     )
+    esperando_rh = {}
+    for alteracao in AlteracaoGestor.objects.filter(
+        status='pendente', funcionario__in=pessoas, fechamento__isnull=True, data_inicio__lte=dia, data_fim__gte=dia,
+    ).order_by('id'):
+        esperando_rh.setdefault(alteracao.funcionario_id, []).append(alteracao)
     alteraveis = set(
         request.user.usuario.funcionarios_que_altera()
         .filter(id__in=pessoas.values('id')).values_list('id', flat=True)
@@ -1187,6 +1354,7 @@ def _pendencias_do_dia(request, dia, setor=None):
             'funcionario': funcionario,
             'dia': resultado_dia,
             'tem_pedido': funcionario.id in com_pedido,
+            'esperando_rh': esperando_rh.get(funcionario.id, []),
             'pode_alterar': funcionario.id in alteraveis,
         })
     return linhas
@@ -1219,14 +1387,17 @@ def ajustes_diarios_view(request):
 
 
 # ---------- RH e gestor: fila de aprovação de ajustes ----------
+# O pedido do colaborador tem duas etapas (regra de 28/12/2026): o gestor da
+# equipe aprova ou rejeita; aprovado, aparece para o RH confirmar ou rejeitar.
+# Só o RH faz valer no espelho. Ver `AjustePonto.para_analisar`.
 
 @login_required
 @papel_required('rh', 'dp', 'gestor')
 def ajustes_pendentes_view(request):
+    usuario = request.user.usuario
     ajustes = (
-        AjustePonto.objects
-        .filter(status='pendente', funcionario__in=_funcionarios_permitidos(request))
-        .select_related('funcionario', 'solicitado_por')
+        AjustePonto.para_analisar(usuario)
+        .select_related('funcionario', 'solicitado_por', 'analisado_por_gestor__usuario__funcionario')
         .order_by('criado_em')
     )
     # Quem analisa cada pedido: `Usuario.funcionarios_que_altera`.
@@ -1237,10 +1408,29 @@ def ajustes_pendentes_view(request):
     ajustes = list(ajustes)
     for ajuste in ajustes:
         ajuste.pode_analisar = ajuste.funcionario_id in alteraveis
+        ajuste.gestor_nome = _nome_de_quem_lancou(ajuste.analisado_por_gestor)
     return render(request, 'ponto/ajustes_pendentes.html', {
         'ajustes': ajustes,
+        'atestados': Documento.atestados_para_o_gestor(usuario).select_related('funcionario').order_by('data_upload'),
+        # Já aprovados pelo gestor, à espera do RH: ele acompanha, sem agir.
+        'com_o_rh': (
+            AjustePonto.objects.filter(status='pendente_rh', funcionario__in=usuario.equipe())
+            .select_related('funcionario').order_by('criado_em')
+            if aprovacao.precisa_do_rh(request.user) else []
+        ),
         'form_rejeicao': RejeitarAjusteForm(),
     })
+
+
+def _pode_analisar_agora(request, ajuste):
+    """Se é a vez desta conta no pedido; senão, avisa o porquê."""
+    if AjustePonto.para_analisar(request.user.usuario).filter(id=ajuste.id).exists():
+        return True
+    messages.error(request, {
+        'pendente': 'Este pedido ainda está com o gestor da equipe. Ele aparece aqui depois que o gestor aprovar.',
+        'pendente_rh': 'Este pedido já foi aprovado pelo gestor e está com o RH.',
+    }.get(ajuste.status, 'Este ajuste já foi analisado.'))
+    return False
 
 
 @login_required
@@ -1252,8 +1442,15 @@ def aprovar_ajuste_view(request, ajuste_id):
     if bloqueio:
         return bloqueio
 
-    if ajuste.status != 'pendente':
-        messages.error(request, 'Este ajuste já foi analisado.')
+    if not _pode_analisar_agora(request, ajuste):
+        return redirect('ponto:ajustes_pendentes')
+
+    dia = edicao_espelho.dia_do_espelho(
+        ajuste.funcionario, ajuste.data, ajuste.tipo_evento, marcacao_id=ajuste.marcacao_original_id,
+    )
+    fechado = edicao_espelho.bloqueio_de_mes_fechado(dia)
+    if fechado:
+        messages.error(request, fechado)
         return redirect('ponto:ajustes_pendentes')
 
     ja_existe_aprovado = AjustePonto.objects.filter(
@@ -1275,10 +1472,20 @@ def aprovar_ajuste_view(request, ajuste_id):
         messages.error(request, f'{edicao_espelho.mensagem_horario_repetido(momento)} Rejeite este pedido.')
         return redirect('ponto:ajustes_pendentes')
 
+    if aprovacao.precisa_do_rh(request.user):
+        ajuste.status = 'pendente_rh'
+        ajuste.analisado_por_gestor = request.user
+        ajuste.analisado_gestor_em = timezone.now()
+        ajuste.save()
+        notificacoes.ajuste_ponto_aguardando_rh(ajuste)
+        messages.success(request, f'Ajuste de {ajuste.funcionario.nome} aprovado e enviado ao RH para confirmação.')
+        return redirect('ponto:ajustes_pendentes')
+
     ajuste.status = 'aprovado'
     ajuste.analisado_por = request.user
     ajuste.analisado_em = timezone.now()
     ajuste.save()
+    recalcular_ao_abrir(ajuste.funcionario, dia, dia)
     notificacoes.ajuste_ponto_analisado(ajuste)
     messages.success(request, f'Ajuste de {ajuste.funcionario.nome} aprovado.')
     return redirect('ponto:ajustes_pendentes')
@@ -1293,8 +1500,7 @@ def rejeitar_ajuste_view(request, ajuste_id):
     if bloqueio:
         return bloqueio
 
-    if ajuste.status != 'pendente':
-        messages.error(request, 'Este ajuste já foi analisado.')
+    if not _pode_analisar_agora(request, ajuste):
         return redirect('ponto:ajustes_pendentes')
 
     form = RejeitarAjusteForm(request.POST)

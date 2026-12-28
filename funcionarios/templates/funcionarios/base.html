@@ -111,7 +111,9 @@
                 </li>
                 {% endif %}
                 <li class="{% if request.resolver_match.app_name == 'folha' %}active{% endif %}">
-                    <a href="{% url 'folha:listar' %}">{% icon 'table' %} Fechamento de folha</a>
+                    <a href="{% url 'folha:listar' %}">{% icon 'table' %} Fechamento de folha
+                        {% if badge_alteracoes_gestor %}<span class="nav-badge">{{ badge_alteracoes_gestor }}</span>{% endif %}
+                    </a>
                 </li>
                 {% if usuario_atual.eh_dp_ou_rh %}
                 <li class="{% if request.resolver_match.app_name == 'terceiros' %}active{% endif %}">
@@ -328,7 +330,7 @@
     </a>
     <label for="menu-toggle" class="bottom-nav__item">
         {% icon 'menu' %} Mais
-        {% if badge_terceiros or badge_comodatos or badge_pedidos_senha or badge_fichas_epi or badge_devolucoes_epi or badge_trocas_epi or badge_trocas_solicitadas_epi %}<span class="bottom-nav__dot"></span>{% endif %}
+        {% if badge_alteracoes_gestor or badge_terceiros or badge_comodatos or badge_pedidos_senha or badge_fichas_epi or badge_devolucoes_epi or badge_trocas_epi or badge_trocas_solicitadas_epi %}<span class="bottom-nav__dot"></span>{% endif %}
     </label>
 </nav>
 {% elif usuario_atual.eh_seguranca_ou_rh %}

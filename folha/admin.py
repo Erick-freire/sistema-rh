@@ -1,19 +1,13 @@
 from django.contrib import admin
 
 from .models import (
-    AlteracaoCelula, Fechamento, Justificativa, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra,
+    AlteracaoCelula, AlteracaoGestor, Fechamento, Justificativa, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra,
     PeriodoJustificado, RegraPremio, RegraPremioPrograma, RegraPremioSafra,
 )
 
 
-@admin.register(AlteracaoCelula)
-class AlteracaoCelulaAdmin(admin.ModelAdmin):
-    """Histórico da grade da folha. Só leitura: um rastro que se edita não é rastro."""
-
-    list_display = ('alterado_em', 'linha', 'campo', 'valor_anterior', 'valor_novo', 'alterado_por')
-    list_filter = ('linha__fechamento', 'campo')
-    search_fields = ('linha__nome', 'linha__matricula')
-    list_select_related = ('linha', 'alterado_por')
+class SoLeituraAdmin(admin.ModelAdmin):
+    """Histórico: um rastro que se edita não é rastro."""
 
     def has_add_permission(self, request):
         return False
@@ -23,6 +17,26 @@ class AlteracaoCelulaAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(AlteracaoCelula)
+class AlteracaoCelulaAdmin(SoLeituraAdmin):
+    """Histórico da grade da folha."""
+
+    list_display = ('alterado_em', 'linha', 'campo', 'valor_anterior', 'valor_novo', 'alterado_por', 'aprovado_por')
+    list_filter = ('linha__fechamento', 'campo')
+    search_fields = ('linha__nome', 'linha__matricula')
+    list_select_related = ('linha', 'alterado_por', 'aprovado_por')
+
+
+@admin.register(AlteracaoGestor)
+class AlteracaoGestorAdmin(SoLeituraAdmin):
+    """Aprovar e rejeitar é na aba "Alterações dos gestores", que aplica a mudança."""
+
+    list_display = ('solicitado_em', 'funcionario', 'descricao', 'valor_anterior', 'valor_novo', 'status', 'solicitado_por')
+    list_filter = ('status', 'tipo')
+    search_fields = ('funcionario__nome', 'funcionario__matricula')
+    list_select_related = ('funcionario', 'solicitado_por')
 
 
 @admin.register(Fechamento)

@@ -8,8 +8,8 @@ thread, para a tela não esperar a resposta do Google/Apple. Falha de envio
 nunca derruba a view: só vai para o log.
 
 Quem recebe segue as mesmas regras das telas onde a pessoa age: gestor pelo
-`Usuario.papel` + setor (como `gestor_listar_ferias_view`), RH/DP por
-`eh_dp_ou_rh`. Notificação para quem não pode agir sobre ela só faz barulho.
+`Usuario.papel` + os setores pelos quais responde, RH/DP por `eh_dp_ou_rh`. O
+gestor intermedeia o que o colaborador pede: o RH só é avisado depois dele. Notificação para quem não pode agir sobre ela só faz barulho.
 """
 import json
 import logging
@@ -24,7 +24,7 @@ from django.urls import reverse
 from django.utils import timezone
 from pywebpush import WebPushException, webpush
 
-from .models import InscricaoPush
+from .models import InscricaoPush, TipoDocumento, Usuario
 from .perfis import acesso_encerrado
 
 logger = logging.getLogger(__name__)
@@ -160,14 +160,9 @@ def _usuarios_seguranca_rh():
     )
 
 
-def _gestores_do_setor(setor_id):
-    # Mesmo filtro da fila do gestor (`gestor_listar_ferias_view`): papel de
-    # gestor no mesmo setor -- ser `Setor.gestor` não dá acesso de gestor.
-    if setor_id is None:
-        return User.objects.none()
-    return User.objects.filter(
-        usuario__papel='gestor', usuario__funcionario__setor_id=setor_id, is_active=True,
-    )
+def _gestores_que_intermedeiam(funcionario):
+    # Quem analisa os pedidos da pessoa antes do RH (`Usuario.gestores_de`); vazio = vai direto ao RH.
+    return User.objects.filter(usuario__in=Usuario.gestores_de(funcionario))
 
 
 def _gestores_da_equipe(funcionario):
@@ -192,7 +187,7 @@ def _periodo(data, dias):
 def ferias_aguardando_gestor(solicitacao):
     funcionario = solicitacao.funcionario
     notificar(
-        _gestores_do_setor(funcionario.setor_id),
+        _gestores_da_equipe(funcionario),
         'Nova solicitação de férias',
         f'{funcionario.nome} pediu {_periodo(solicitacao.data_solicitada, solicitacao.dias_solicitados)}.',
         reverse('gestor_listar_ferias'),
@@ -279,14 +274,47 @@ def aviso_ferias_criado(aviso):
 
 # ---------- Documentos, contrato e comodato ----------
 
-def documento_rejeitado(documento):
+def documento_rejeitado(documento, quem='O RH'):
     motivo = f' Motivo: {documento.motivo_rejeicao}' if documento.motivo_rejeicao else ''
+    eh_atestado = documento.tipo_documento.nome == TipoDocumento.NOME_ATESTADO
     notificar(
         _user_do_funcionario(documento.funcionario),
         'Documento precisa ser reenviado',
-        f'O RH recusou o documento "{documento.tipo_documento}".{motivo}',
-        reverse('meus_documentos'),
+        f'{quem} recusou o documento "{documento.tipo_documento}".{motivo}',
+        reverse('meu_perfil') + '#atestados' if eh_atestado else reverse('meus_documentos'),
         tag=f'documento-{documento.id}',
+    )
+
+
+def _dia_do_atestado(documento):
+    return f' de {documento.data_referencia:%d/%m/%Y}' if documento.data_referencia else ''
+
+
+def atestado_enviado(documento):
+    """O colaborador enviou: avisa o gestor, que confere antes do RH; sem gestor, o RH."""
+    if documento.status != 'pendente_gestor':
+        atestado_aguardando_rh(documento)
+        return
+    funcionario = documento.funcionario
+    notificar(
+        _gestores_que_intermedeiam(funcionario),
+        'Atestado para conferir',
+        f'{funcionario.nome} enviou um atestado{_dia_do_atestado(documento)}. Confira e encaminhe ao RH.',
+        reverse('ponto:ajustes_pendentes') + '#atestados',
+        tag=f'atestado-{documento.id}',
+        exceto=_user_de(funcionario),
+    )
+
+
+def atestado_aguardando_rh(documento):
+    funcionario = documento.funcionario
+    notificar(
+        _usuarios_rh_dp(),
+        'Atestado aguardando o RH',
+        f'{funcionario.nome}: atestado{_dia_do_atestado(documento)}. Falta validar.',
+        reverse('detalhe_funcionario', args=[funcionario.id]),
+        tag=f'atestado-{documento.id}',
+        exceto=documento.analisado_por_gestor or _user_de(funcionario),
     )
 
 
@@ -476,20 +504,78 @@ def comodato_rejeitado(comodato):
 
 # ---------- Ponto ----------
 
+def _resumo_do_ajuste(ajuste):
+    return (
+        f'{ajuste.funcionario.nome}: {ajuste.get_tipo_evento_display().lower()} às '
+        f'{ajuste.horario_ajustado:%H:%M} em {ajuste.data:%d/%m/%Y}.'
+    )
+
+
 def ajuste_ponto_solicitado(ajuste):
-    # Quem pode aprovar: o RH/DP e o gestor da equipe (a fila dele só mostra a equipe).
-    funcionario = ajuste.funcionario
-    rh = list(_usuarios_rh_dp())
-    ids_rh = {user.pk for user in rh}
+    """Primeiro o gestor da equipe; o RH só entra depois dele (ou se a pessoa não tem gestor)."""
+    if ajuste.status == 'pendente_rh':
+        ajuste_ponto_aguardando_rh(ajuste)
+        return
     notificar(
-        rh + [user for user in _gestores_da_equipe(funcionario) if user.pk not in ids_rh],
+        _gestores_que_intermedeiam(ajuste.funcionario),
         'Novo pedido de ajuste de ponto',
-        f'{funcionario.nome}: {ajuste.get_tipo_evento_display().lower()} às '
-        f'{ajuste.horario_ajustado:%H:%M} em {ajuste.data:%d/%m/%Y}.',
+        _resumo_do_ajuste(ajuste),
         reverse('ponto:ajustes_pendentes'),
         tag='ajustes-ponto',
-        exceto=_user_de(funcionario),
+        exceto=_user_de(ajuste.funcionario),
     )
+
+
+def ajuste_ponto_aguardando_rh(ajuste):
+    notificar(
+        _usuarios_rh_dp(),
+        'Ajuste de ponto aguardando o RH',
+        _resumo_do_ajuste(ajuste),
+        reverse('ponto:ajustes_pendentes'),
+        tag='ajustes-ponto',
+        exceto=ajuste.analisado_por_gestor or _user_de(ajuste.funcionario),
+    )
+    if ajuste.analisado_por_gestor_id:
+        notificar(
+            _user_do_funcionario(ajuste.funcionario),
+            'Seu gestor aprovou o ajuste de ponto',
+            f'Seu pedido de {ajuste.get_tipo_evento_display().lower()} de {ajuste.data:%d/%m/%Y} foi aprovado pelo gestor. '
+            'Agora falta a confirmação do RH.',
+            reverse('ponto:meus_ajustes'),
+            tag=f'ajuste-{ajuste.id}',
+        )
+
+
+def alteracoes_de_gestor_para_aprovar(user):
+    """O gestor começou a mandar alterações do ponto ou da folha: um aviso por leva, não um por célula."""
+    notificar(
+        _usuarios_rh_dp(),
+        'Alterações de gestor para aprovar',
+        f'{user.usuario.funcionario.nome} alterou o ponto ou a folha da equipe. Nada vale até o RH aprovar.',
+        reverse('folha:alteracoes'),
+        tag=f'alteracoes-gestor-{user.pk}',
+        exceto=user,
+    )
+
+
+def alteracoes_de_gestor_analisadas(alteracoes, acao, motivo=''):
+    """Um aviso por gestor, com quantas o RH aprovou ou recusou."""
+    por_gestor = {}
+    for alteracao in alteracoes:
+        if alteracao.solicitado_por_id:
+            por_gestor.setdefault(alteracao.solicitado_por, []).append(alteracao)
+    for gestor, dele in por_gestor.items():
+        primeira = dele[0]
+        resumo = f'{primeira.funcionario.nome}, {primeira.descricao}'
+        if len(dele) > 1:
+            resumo += f' e mais {len(dele) - 1}'
+        notificar(
+            [gestor],
+            f'O RH {acao} suas alterações',
+            f'{resumo}.' + (f' Motivo: {motivo}' if motivo else ''),
+            reverse('folha:alteracoes'),
+            tag=f'alteracoes-analisadas-{gestor.pk}',
+        )
 
 
 def ajuste_ponto_analisado(ajuste):
@@ -506,6 +592,18 @@ def ajuste_ponto_analisado(ajuste):
         reverse('ponto:meus_ajustes'),
         tag=f'ajuste-{ajuste.id}',
     )
+    # O RH decidiu: o gestor que encaminhou também fica sabendo.
+    if ajuste.analisado_por_gestor_id:
+        decisao = 'aprovou' if ajuste.status == 'aprovado' else 'recusou'
+        motivo = f' Motivo: {ajuste.observacao_rh}' if ajuste.status != 'aprovado' and ajuste.observacao_rh else ''
+        notificar(
+            [ajuste.analisado_por_gestor],
+            f'O RH {decisao} um ajuste de ponto',
+            f'{_resumo_do_ajuste(ajuste)}{motivo}',
+            reverse('ponto:ajustes_pendentes'),
+            tag=f'ajuste-{ajuste.id}',
+            exceto=ajuste.analisado_por,
+        )
 
 
 def intervalo_curto(funcionario, data, saida, volta, minimo_segundos=60 * 60, em_segundo_plano=True):

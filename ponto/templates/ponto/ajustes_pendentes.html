@@ -8,7 +8,15 @@
 {% include 'ponto/_subnav.html' %}
 {% include 'ponto/_subnav_ajustes.html' %}
 
-<div class="table-responsive desktop-only">
+<p class="item-card__subtitulo" style="margin-bottom: 14px;">
+    {% if usuario_atual.eh_dp_ou_rh %}
+    Pedidos dos colaboradores que o gestor da equipe já aprovou. Confirme para valer no espelho ou rejeite com o motivo.
+    {% else %}
+    Pedidos da sua equipe. O que você aprovar segue para o RH confirmar, e só então vale no espelho.
+    {% endif %}
+</p>
+
+<div class="table-responsive desktop-only" style="margin-bottom: 20px;">
     <table>
         <thead>
             <tr>
@@ -32,6 +40,7 @@
                 <td>
                     {{ ajuste.criado_em|date:'d/m/Y H:i' }}
                     {% if ajuste.solicitado_por %}<div class="item-card__subtitulo">por {{ ajuste.solicitado_por.usuario.funcionario.nome|default:ajuste.solicitado_por.username }}</div>{% endif %}
+                    {% if ajuste.gestor_nome %}<div class="item-card__subtitulo">{% icon 'check-circle' %} Aprovado por {{ ajuste.gestor_nome }}</div>{% endif %}
                 </td>
                 <td>
                     {% if ajuste.pode_analisar %}
@@ -65,7 +74,7 @@
     </table>
 </div>
 
-<div class="lista-cards mobile-only">
+<div class="lista-cards mobile-only" style="margin-bottom: 20px;">
     {% for ajuste in ajustes %}
     <div class="item-card" style="flex-direction: column; align-items: stretch; gap: 12px;">
         <div style="display: flex; align-items: center; gap: 10px;">
@@ -84,6 +93,7 @@
         <div class="item-card__subtitulo">
             Solicitado em {{ ajuste.criado_em|date:'d/m/Y H:i' }}
             {% if ajuste.solicitado_por %}por {{ ajuste.solicitado_por.usuario.funcionario.nome|default:ajuste.solicitado_por.username }}{% endif %}
+            {% if ajuste.gestor_nome %}· aprovado por {{ ajuste.gestor_nome }}{% endif %}
         </div>
         {% if ajuste.pode_analisar %}
         <div style="display: flex; gap: 8px;">
@@ -112,4 +122,41 @@
     <p>Nenhum ajuste pendente.</p>
     {% endfor %}
 </div>
+
+{% if com_o_rh %}
+<div class="card">
+    <div class="card__header"><span class="card__title">Você aprovou, aguardando o RH</span></div>
+    <ul class="espelho-ajuda" style="padding-left: 18px;">
+        {% for ajuste in com_o_rh %}
+        <li>{{ ajuste.funcionario.nome }}: {{ ajuste.get_tipo_evento_display|lower }} às {{ ajuste.horario_ajustado|time:'H:i' }} em {{ ajuste.data|date:'d/m/Y' }}</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endif %}
+
+{% if usuario_atual.papel == 'gestor' %}
+<div class="card" id="atestados">
+    <div class="card__header"><span class="card__title">Atestados enviados pela equipe</span></div>
+    <div class="lista-cards">
+        {% for documento in atestados %}
+        <div class="item-card">
+            <div class="item-card__corpo">
+                <div class="item-card__titulo">{{ documento.funcionario.nome }}</div>
+                <div class="item-card__subtitulo">{% if documento.data_referencia %}Referente a {{ documento.data_referencia|date:'d/m/Y' }} · {% endif %}enviado em {{ documento.data_upload|date:'d/m/Y H:i' }}</div>
+            </div>
+            <button type="button" class="btn-outline btn-sm" data-abrir-termo
+                    data-pdf="{% url 'ver_documento' documento.id %}"
+                    data-titulo="Atestado — {{ documento.funcionario.nome }}"
+                    data-aprovar="{% url 'encaminhar_atestado' documento.id %}"
+                    data-rejeitar="{% url 'recusar_atestado' documento.id %}"
+                    data-rejeitar-titulo="Recusar atestado"
+                    data-rejeitar-mensagem="Escreva o que o colaborador precisa corrigir. O texto aparece para ele em Meu Perfil.">{% icon 'eye' %} Conferir</button>
+        </div>
+        {% empty %}
+        <p class="item-card__subtitulo">Nenhum atestado para conferir. O que você validar segue para o RH.</p>
+        {% endfor %}
+    </div>
+</div>
+{% include 'funcionarios/_modal_validar_arquivo.html' %}
+{% endif %}
 {% endblock %}

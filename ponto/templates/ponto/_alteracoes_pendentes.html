@@ -1,0 +1,15 @@
+{% comment %}O que um gestor mudou neste ponto e ainda espera o RH. Espera `alteracoes_pendentes` (folha.models.AlteracaoGestor).{% endcomment %}
+{% load rh_icons %}
+{% if alteracoes_pendentes %}
+<div class="alert alert--aviso alteracoes-pendentes">{% icon 'clock' %}
+    <div>
+        <strong>Aguardando a aprovação do RH</strong> (o cálculo abaixo ainda não considera):
+        <ul>
+            {% for a in alteracoes_pendentes %}
+            <li>{{ a.descricao }}: {% if a.valor_anterior %}{{ a.valor_anterior }} → {% endif %}<strong>{{ a.valor_novo }}</strong> <span class="espelho-ajuda">· {{ a.quem }}</span></li>
+            {% endfor %}
+        </ul>
+        <a href="{% url 'folha:alteracoes' %}">{% if usuario_atual.eh_dp_ou_rh %}Aprovar ou rejeitar{% else %}Ver tudo o que enviei{% endif %}</a>
+    </div>
+</div>
+{% endif %}

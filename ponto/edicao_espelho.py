@@ -2,7 +2,11 @@
 Edição em lote do espelho de ponto (tela Espelho e cálculo): cada Ent./Saí.
 vira uma caixa de texto e um "Salvar" grava todas as batidas alteradas de uma
 vez. Por baixo, é o mesmo lançamento do lápis (`views.ajustar_marcacao_view`):
-nunca mexe na MarcacaoRelogio; cria AjustePonto já aprovado.
+nunca mexe na MarcacaoRelogio; cria AjustePonto já aprovado. Isso para o RH/DP:
+o que o gestor salva vira `folha.models.AlteracaoGestor` e só chega aqui
+(`gravar_batidas`) quando o RH aprova.
+
+Mês com a folha fechada não aceita correção de ninguém (`bloqueio_de_mes_fechado`).
 
 Cada caixa vem com a origem da batida que mostrava (`m<id>` = batida do
 relógio, `a<id>` = ajuste manual, vazio = sem batida). Ao salvar, o espelho é
@@ -28,14 +32,17 @@ No espelho do setor (um dia, várias pessoas) os nomes das caixas ganham o
 prefixo da pessoa (`prefixo_do_funcionario`), e todo mundo é conferido antes
 de gravar qualquer um (`conferir_batidas` + `gravar_batidas`).
 
-Data da batida: a mesma da batida que estava na caixa (ou o dia da linha, na
-caixa vazia). Se o horário digitado ficar antes da batida anterior da linha e
-o dia seguinte couber num turno (`DURACAO_MAXIMA_TURNO`), vai para o dia
-seguinte -- é a saída depois da meia-noite (18:00 -> 06:00). Senão, é erro de
-ordem. Com qualquer erro, nada é gravado.
+Data da batida (`_momento_digitado`): a primeira vez que o horário acontece
+depois da batida anterior da linha -- 21:00 depois das 20:00 é o mesmo dia,
+00:20 depois das 21:00 é o dia seguinte. Não importa em que dia estava a batida
+que a caixa mostrava: ao reordenar um turno da noite, uma caixa "+1" pode passar
+a ter um horário de antes da meia-noite. Se isso passar de um turno
+(`DURACAO_MAXIMA_TURNO`) desde a anterior, é erro de ordem. Com qualquer erro,
+nada é gravado.
 """
 import re
 from datetime import datetime, time, timedelta
+from typing import NamedTuple, Optional
 
 from django.db import transaction
 from django.utils import timezone
@@ -44,6 +51,17 @@ from .calculos import MAX_PARES_EXIBIDOS, calcular_periodo
 from .forms import MENSAGEM_PERIODO_LONGO, periodo_longo_demais
 from .models import AjustePonto, MarcacaoRelogio
 from .turnos import DURACAO_MAXIMA_TURNO
+
+
+class Operacao(NamedTuple):
+    """Uma caixa alterada do espelho. `dia` e `indice` dizem qual caixa (vazios no lápis e na lixeira)."""
+    acao: str  # 'lancar' ou 'remover'
+    evento: object
+    tipo: Optional[str]
+    momento: object
+    dia: object = None
+    indice: Optional[int] = None
+
 
 CELULAS_POR_DIA = 2 * MAX_PARES_EXIBIDOS
 MOTIVO_PADRAO = 'Correção no espelho de ponto'
@@ -77,6 +95,37 @@ def codigo_da_origem(evento):
     if evento.ajuste_id:
         return f'a{evento.ajuste_id}'
     return ''
+
+
+def chave_da_caixa(evento, dia, indice):
+    """Identifica a batida (ou a caixa vazia) para achar a alteração pendente do gestor sobre ela."""
+    return f'batida:{codigo_da_origem(evento) or f"v:{dia:%Y-%m-%d}:{indice}"}'
+
+
+def bloqueio_de_mes_fechado(*dias):
+    """Mensagem se algum dos dias cai num mês com a folha fechada; '' se pode corrigir (regra de 28/12/2026)."""
+    from folha.models import competencias_fechadas, mensagem_folha_fechada  # `folha.models` não pode carregar no import
+
+    fechados = competencias_fechadas(*[(dia, dia) for dia in dias if dia])
+    return mensagem_folha_fechada(fechados) if fechados else ''
+
+
+def dia_do_espelho(funcionario, data, tipo_evento, ajuste_id=None, marcacao_id=None):
+    """
+    A linha do espelho em que cai a batida de `data`. Só difere no dia 1º, quando
+    a saída da madrugada pertence ao turno do último dia do mês anterior -- é o
+    que decide qual folha ela muda.
+    """
+    if data.day != 1:
+        return data
+    vespera = data - timedelta(days=1)
+    dia = calcular_periodo(funcionario, vespera, vespera)['dias'][0]
+    for evento in dia['marcacoes']:
+        if (ajuste_id and evento.ajuste_id == ajuste_id) or (marcacao_id and evento.marcacao_id == marcacao_id):
+            return vespera
+    if not ajuste_id and not marcacao_id and tipo_evento == 'saida' and dia['marcacao_impar']:
+        return vespera
+    return data
 
 
 def _texto(evento):
@@ -131,13 +180,14 @@ def mensagem_horario_repetido(momento):
 
 
 def _erros_de_horario_repetido(funcionario, operacoes):
-    substituidas = [evento for _, evento, _, _ in operacoes if evento is not None]
+    substituidas = [operacao.evento for operacao in operacoes if operacao.evento is not None]
     marcacoes = {evento.marcacao_id for evento in substituidas if evento.marcacao_id}
     ajustes = {evento.ajuste_id for evento in substituidas if evento.ajuste_id}
     erros, novos = [], set()
-    for acao, _, _, momento in operacoes:
-        if acao != 'lancar':
+    for operacao in operacoes:
+        if operacao.acao != 'lancar':
             continue
+        momento = operacao.momento
         if momento in novos or ja_existe_batida(funcionario, momento, marcacoes, ajustes):
             erros.append(mensagem_horario_repetido(momento))
         novos.add(momento)
@@ -159,9 +209,14 @@ def eventos_das_celulas(dia):
     return (eventos + [None] * CELULAS_POR_DIA)[:CELULAS_POR_DIA]
 
 
-def celulas_do_dia(dia, digitados=None, prefixo=''):
-    """O que o template precisa de cada caixa. `digitados`: valores de um envio com erro, para não perdê-los."""
+def celulas_do_dia(dia, digitados=None, prefixo='', pendentes=None, do_rh=(), mes_fechado=False):
+    """
+    O que o template precisa de cada caixa. `digitados`: valores de um envio com
+    erro, para não perdê-los. `pendentes`: {chave: AlteracaoGestor} esperando o
+    RH. `do_rh`: ajustes que o gestor não muda (lançados pelo RH/DP).
+    """
     digitados = digitados or {}
+    pendentes = pendentes or {}
     celulas = []
     for indice, evento in enumerate(eventos_das_celulas(dia)):
         nome = prefixo + nome_do_campo(dia['data'], indice)
@@ -174,8 +229,31 @@ def celulas_do_dia(dia, digitados=None, prefixo=''):
             'origem': codigo_da_origem(evento),
             'original': original,
             'valor': digitados.get(nome, original),
+            'pendente': pendentes.get(chave_da_caixa(evento, dia['data'], indice)),
+            'do_rh': evento is not None and evento.ajuste_id in do_rh,
+            'travada': mes_fechado or (evento is not None and evento.ajuste_id in do_rh),
         })
     return celulas
+
+
+def _momento_digitado(horario, data, evento, anterior):
+    """
+    Data e hora de um horário digitado na linha de `data`; None se ele não cabe
+    depois da batida `anterior` (erro de ordem).
+    """
+    if anterior is not None:
+        momento = timezone.make_aware(datetime.combine(anterior.date(), horario))
+        if momento <= anterior:
+            momento += timedelta(days=1)
+        return momento if momento - anterior <= DURACAO_MAXIMA_TURNO else None
+    no_dia = timezone.make_aware(datetime.combine(data, horario))
+    if evento is None:
+        return no_dia
+    # Primeira batida da linha: se já era de outro dia (entrou 00:05 no turno das
+    # 23:00), vale o dia que deixa o horário novo mais perto do antigo.
+    antigo = timezone.localtime(evento.momento)
+    no_dia_antigo = timezone.make_aware(datetime.combine(antigo.date(), horario))
+    return min(no_dia_antigo, no_dia, key=lambda momento: abs(momento - antigo))
 
 
 def _conferir_dia(dia, dados):
@@ -211,23 +289,19 @@ def _conferir_dia(dia, dados):
                     f'{rotulo}: a batida do relógio das {original} não pode ser apagada. Digite o horário correto no lugar.'
                 )
             else:
-                operacoes.append(('remover', evento, None, None))
+                operacoes.append(Operacao('remover', evento, None, None, data, indice))
             continue
 
         horario = ler_horario(valor)
         if horario is None:
             erros.append(f'{rotulo}: "{valor}" não é um horário. Use HH:MM, por exemplo 08:05.')
             continue
-        base = timezone.localtime(evento.momento).date() if evento else data
-        momento = timezone.make_aware(datetime.combine(base, horario))
-        if anterior is not None and momento <= anterior:
-            dia_seguinte = momento + timedelta(days=1)
-            if dia_seguinte - anterior > DURACAO_MAXIMA_TURNO:
-                erros.append(f'{rotulo}: {valor} fica antes da batida anterior ({anterior:%H:%M}). Confira a ordem.')
-                continue
-            momento = dia_seguinte  # saída depois da meia-noite
+        momento = _momento_digitado(horario, data, evento, anterior)
+        if momento is None:
+            erros.append(f'{rotulo}: {valor} fica antes da batida anterior ({anterior:%H:%M}). Confira a ordem.')
+            continue
         anterior = momento
-        operacoes.append(('lancar', evento, 'entrada' if indice % 2 == 0 else 'saida', momento))
+        operacoes.append(Operacao('lancar', evento, 'entrada' if indice % 2 == 0 else 'saida', momento, data, indice))
     return erros, operacoes
 
 
@@ -258,37 +332,31 @@ def conferir_batidas(funcionario, dados, prefixo=''):
             erros_do_dia, operacoes_do_dia = _conferir_dia(dia, dados)
             erros += erros_do_dia
             operacoes += operacoes_do_dia
+    bloqueio = bloqueio_de_mes_fechado(*{operacao.dia for operacao in operacoes})
+    if bloqueio:
+        erros.append(bloqueio)
     erros += _erros_de_horario_repetido(funcionario, operacoes)
     return operacoes, erros
 
 
-def salvar_batidas(funcionario, dados, usuario, motivo=''):
+def gravar_batidas(funcionario, operacoes, usuario, motivo='', aprovado_por=None):
     """
-    Confere e grava as caixas alteradas do espelho. `dados` é o POST. Devolve
-    (quantas alterações, erros); com qualquer erro, nada é gravado.
+    Grava as operações de `conferir_batidas`. Chame dentro de uma transação.
+    `aprovado_por`: o RH/DP que aprovou, quando `usuario` é o gestor que pediu.
     """
-    operacoes, erros = conferir_batidas(funcionario, dados)
-    if erros:
-        return 0, erros
-    with transaction.atomic():
-        gravar_batidas(funcionario, operacoes, usuario, motivo)
-    return len(operacoes), []
-
-
-def gravar_batidas(funcionario, operacoes, usuario, motivo=''):
-    """Grava as operações de `conferir_batidas`. Chame dentro de uma transação."""
+    analista = aprovado_por or usuario
     motivo = (motivo or '').strip() or MOTIVO_PADRAO
     agora = timezone.now()
-    for acao, evento, tipo, momento in operacoes:
+    for acao, evento, tipo, momento, *_ in operacoes:
         marcacao_original_id = evento.marcacao_id if evento else None
         if evento is not None and evento.ajuste_id:
             antigo = AjustePonto.objects.select_for_update().get(id=evento.ajuste_id, funcionario=funcionario)
             marcacao_original_id = antigo.marcacao_original_id
             if acao == 'remover':
-                remover_ajuste(antigo, usuario)
+                remover_ajuste(antigo, analista)
             else:
                 remover_ajuste(
-                    antigo, usuario,
+                    antigo, analista,
                     f'Substituído no espelho de ponto por {timezone.localtime(momento):%d/%m/%Y %H:%M}.',
                 )
         if acao == 'lancar':
@@ -297,7 +365,7 @@ def gravar_batidas(funcionario, operacoes, usuario, motivo=''):
                 funcionario=funcionario, data=local.date(), tipo_evento=tipo,
                 horario_ajustado=local.time().replace(second=0, microsecond=0),
                 marcacao_original_id=marcacao_original_id, motivo=motivo,
-                # Lançado direto por quem corrige o ponto: já sai aprovado (igual ao lápis).
+                # Lançado pelo RH/DP (ou já aprovado por ele): sai aprovado (igual ao lápis).
                 usuario=usuario, status='aprovado', solicitado_por=usuario,
-                analisado_por=usuario, analisado_em=agora,
+                analisado_por=analista, analisado_em=agora,
             )

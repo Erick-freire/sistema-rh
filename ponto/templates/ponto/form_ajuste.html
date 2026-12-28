@@ -18,6 +18,7 @@
         {% else %}
             lançando uma batida que não veio do relógio (esquecimento, por exemplo).
         {% endif %}
+        {% if not usuario_atual.eh_dp_ou_rh %}O ajuste vai para o RH e só vale depois da aprovação.{% endif %}
     </p>
 
     <form method="post">
@@ -49,7 +50,7 @@
         </div>
 
         <div style="display: flex; gap: 12px; margin-top: 20px;">
-            <button type="submit" class="btn-primario">Salvar ajuste</button>
+            <button type="submit" class="btn-primario">{% if usuario_atual.eh_dp_ou_rh %}Salvar ajuste{% else %}Enviar ao RH{% endif %}</button>
             <a href="{{ voltar }}" class="btn-outline">Cancelar</a>
         </div>
     </form>

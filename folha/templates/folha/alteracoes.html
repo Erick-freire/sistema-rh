@@ -1,0 +1,139 @@
+{% extends 'funcionarios/base.html' %}
+{% load rh_icons %}
+
+{% block titulo %}Alterações dos gestores{% endblock %}
+
+{% block conteudo %}
+<h1>Fechamento de folha</h1>
+<p class="item-card__subtitulo" style="margin-bottom: 20px;">
+    {% if pode_aprovar %}
+    O que os gestores mudaram no ponto e na folha da equipe. Nada vale até você aprovar, e a competência não fecha com alteração pendente.
+    O que o RH altera direto nas telas é definitivo e tira daqui o pedido do gestor no mesmo lugar.
+    {% else %}
+    O que você mudou no ponto e na folha da equipe. Só vale depois que o RH aprova.
+    {% endif %}
+</p>
+{% include 'folha/_subnav.html' %}
+
+<div class="card">
+    <div class="card__header">
+        <span class="card__title">Aguardando o RH ({{ pendentes|length }})</span>
+    </div>
+    {% if pendentes %}
+    {% if pode_aprovar %}
+    <form method="post" action="{% url 'folha:analisar_alteracoes' %}" id="form-alteracoes">
+        {% csrf_token %}
+        <div class="alteracoes-acoes">
+            <label class="folha-filtros__opcao"><input type="checkbox" data-marcar-alteracoes> Marcar todas</label>
+            <button type="submit" name="acao" value="aprovar" class="btn-primario btn-sm" data-das-marcadas disabled
+                    data-confirmar-titulo="Aprovar alterações"
+                    data-confirmar="Aprovar as alterações marcadas? Elas passam a valer no ponto e na folha.">{% icon 'check-circle' %} Aprovar marcadas</button>
+            <input type="text" name="motivo" maxlength="500" placeholder="Motivo da rejeição" aria-label="Motivo da rejeição">
+            <button type="submit" name="acao" value="rejeitar" class="btn-outline btn-sm" data-das-marcadas disabled>{% icon 'x' %} Rejeitar marcadas</button>
+        </div>
+    {% endif %}
+    <div class="table-responsive">
+        <table class="tabela-compacta alteracoes-tabela">
+            <thead>
+                <tr>
+                    {% if pode_aprovar %}<th></th>{% endif %}
+                    <th>Colaborador</th>
+                    <th>O que muda</th>
+                    <th>Valor atual</th>
+                    <th>Valor do gestor</th>
+                    <th>Motivo</th>
+                    <th>Gestor</th>
+                    {% if pode_aprovar %}<th></th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in pendentes %}
+                <tr>
+                    {% if pode_aprovar %}<td><input type="checkbox" name="alteracao" value="{{ a.id }}" aria-label="Marcar: {{ a.funcionario.nome }}, {{ a.descricao }}"></td>{% endif %}
+                    <td>
+                        {% if a.fechamento_id %}
+                        <a href="{% url 'folha:detalhe' a.fechamento_id %}" title="Abrir a grade do fechamento">{{ a.funcionario.nome }}</a>
+                        {% else %}
+                        <a href="{% url 'ponto:listar_calculo' %}?funcionario={{ a.funcionario_id }}&data_inicio={{ a.data_inicio|date:'Y-m-01' }}&data_fim={{ a.data_fim|default:a.data_inicio|date:'Y-m-d' }}" title="Abrir o espelho de ponto">{{ a.funcionario.nome }}</a>
+                        {% endif %}
+                        <div class="espelho-ajuda">{{ a.funcionario.setor }}</div>
+                    </td>
+                    <td>{{ a.descricao }}</td>
+                    <td>{{ a.valor_anterior|default:'em branco' }}</td>
+                    <td><strong>{{ a.valor_novo|default:'em branco' }}</strong></td>
+                    <td>{{ a.motivo|default:'—' }}</td>
+                    <td>{{ a.quem }}<div class="espelho-ajuda">{{ a.solicitado_em|date:'d/m H:i' }}</div></td>
+                    {% if pode_aprovar %}
+                    <td class="alteracoes-tabela__acoes">
+                        <button type="submit" name="acao" value="aprovar:{{ a.id }}" class="btn-outline btn-sm">Aprovar</button>
+                    </td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if pode_aprovar %}
+    <p class="espelho-ajuda">Para rejeitar, marque a linha (ou várias) e escreva o motivo em cima: o gestor recebe esse texto.</p>
+    </form>
+    {% endif %}
+    {% else %}
+    <p>{% if pode_aprovar %}Nenhuma alteração de gestor esperando aprovação.{% else %}Nada esperando o RH.{% endif %}</p>
+    {% endif %}
+</div>
+
+{% if analisadas %}
+<div class="card">
+    <div class="card__header"><span class="card__title">Analisadas recentemente</span></div>
+    <div class="table-responsive">
+        <table class="tabela-compacta alteracoes-tabela">
+            <thead>
+                <tr><th>Colaborador</th><th>O que mudou</th><th>Antes</th><th>Valor do gestor</th><th>Gestor</th><th>Resposta</th></tr>
+            </thead>
+            <tbody>
+                {% for a in analisadas %}
+                <tr>
+                    <td>{{ a.funcionario.nome }}</td>
+                    <td>{{ a.descricao }}</td>
+                    <td>{{ a.valor_anterior|default:'em branco' }}</td>
+                    <td>{{ a.valor_novo|default:'em branco' }}</td>
+                    <td>{{ a.quem }}</td>
+                    <td>
+                        <span class="badge-status badge-status--{{ a.status }}">{{ a.get_status_display }}</span>
+                        <div class="espelho-ajuda">{% if a.observacao %}{{ a.observacao }} · {% endif %}{{ a.quem_analisou }}, {{ a.analisado_em|date:'d/m H:i' }}</div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}
+
+{% if pode_aprovar and pendentes %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var form = document.getElementById('form-alteracoes');
+    var todas = form.querySelector('[data-marcar-alteracoes]');
+    var caixas = Array.prototype.slice.call(form.querySelectorAll('input[name="alteracao"]'));
+    var botoes = form.querySelectorAll('[data-das-marcadas]');
+    function atualizar() {
+        var marcadas = caixas.filter(function (caixa) { return caixa.checked; }).length;
+        botoes.forEach(function (botao) { botao.disabled = !marcadas; });
+        todas.checked = marcadas === caixas.length;
+        todas.indeterminate = marcadas > 0 && marcadas < caixas.length;
+    }
+    todas.addEventListener('change', function () {
+        caixas.forEach(function (caixa) { caixa.checked = todas.checked; });
+        atualizar();
+    });
+    caixas.forEach(function (caixa) { caixa.addEventListener('change', atualizar); });
+    // Enter no motivo não pode acionar o primeiro botão do form (Aprovar).
+    form.querySelector('input[name="motivo"]').addEventListener('keydown', function (evento) {
+        if (evento.key === 'Enter') evento.preventDefault();
+    });
+    atualizar();
+});
+</script>
+{% endif %}
+{% endblock %}

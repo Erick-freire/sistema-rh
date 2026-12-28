@@ -18,9 +18,9 @@ from django.utils import timezone
 from funcionarios.models import Atestado, Funcionario, Setor, Usuario
 from ponto.models import Equipamento, FuncionarioJornada, Horario, HorarioDia, MarcacaoRelogio
 
-from . import colunas, premios, services
+from . import aprovacao, colunas, premios, services
 from .models import (
-    AlteracaoCelula, Fechamento, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra, RegraPremio,
+    AlteracaoCelula, AlteracaoGestor, Fechamento, LinhaFechamento, MembroPremioPrograma, MembroPremioSafra, RegraPremio,
     RegraPremioPrograma, RegraPremioSafra,
 )
 
@@ -986,6 +986,15 @@ class MigracaoDoValeAlimentacaoTests(BaseFolhaTestCase):
         self.assertEqual(importada.ponto_calculado, {'valores': {}})
 
 
+def _rh_aprova_tudo(teste):
+    """O RH aprova tudo o que o gestor alterou (`folha.aprovacao`), que só então passa a valer."""
+    rh, _ = User.objects.get_or_create(username='rhqueaprova')
+    _, erros = aprovacao.aprovar_em_lote(
+        AlteracaoGestor.objects.filter(status='pendente').values_list('id', flat=True), rh,
+    )
+    teste.assertEqual(erros, [])
+
+
 class ValeAlimentacaoTests(BaseFolhaTestCase):
     """
     V.A: mesma regra da assiduidade (faltou, perdeu); o gestor marca de novo
@@ -1037,9 +1046,11 @@ class ValeAlimentacaoTests(BaseFolhaTestCase):
         resposta = self._marcar(self.linha_ana)
 
         self.assertEqual(resposta.status_code, 200)
-        self.assertTrue(resposta.json()['marcado'])
-        self.assertTrue(resposta.json()['editado'])
-        self.assertIn('Gil (gestor) marcou em', resposta.json()['rastro'])
+        self.assertFalse(resposta.json()['marcado'])  # só vale depois do RH (28/12/2026)
+        self.assertTrue(resposta.json()['pendente'])
+        self.linha_ana.refresh_from_db()
+        self.assertFalse(self.linha_ana.vale_alimentacao)
+        _rh_aprova_tudo(self)
         services.recalcular_fechamento(self.fechamento)
         self.linha_ana.refresh_from_db()
         self.assertTrue(self.linha_ana.vale_alimentacao)
@@ -1070,8 +1081,11 @@ class ValeAlimentacaoTests(BaseFolhaTestCase):
         self.client.force_login(self.user_gestor)
         self._marcar(self.linha_ana)
         self.client.force_login(self.user_rh)
+        url = reverse('folha:vale_alimentacao_do_mes', args=[self.fechamento.id])
+        self.assertEqual(self.client.get(url).context['marcados'], 2)
+        _rh_aprova_tudo(self)
 
-        resposta = self.client.get(reverse('folha:vale_alimentacao_do_mes', args=[self.fechamento.id]))
+        resposta = self.client.get(url)
 
         self.assertEqual(len(resposta.context['lista']), 3)
         self.assertEqual(resposta.context['marcados'], 3)
@@ -1256,6 +1270,9 @@ class GestorNaFolhaTests(BaseFolhaTestCase):
     def _salvar(self, linha, campo='premio_bonus', valor='150,00'):
         return self.client.post(reverse('folha:salvar_celula', args=[linha.id]), {'campo': campo, 'valor': valor})
 
+    def _rh_aprova(self):
+        _rh_aprova_tudo(self)
+
     def test_lista_conta_so_a_equipe_e_nao_abre_competencia(self):
         resposta = self.client.get(reverse('folha:listar'))
 
@@ -1280,6 +1297,9 @@ class GestorNaFolhaTests(BaseFolhaTestCase):
         self.assertEqual(self._salvar(self.linha_gestor).status_code, 404)  # nem a própria
 
         self.linha_ana.refresh_from_db()
+        self.assertIsNone(self.linha_ana.premio_bonus)  # espera o RH (28/12/2026)
+        self._rh_aprova()
+        self.linha_ana.refresh_from_db()
         self.linha_bruno.refresh_from_db()
         self.assertEqual(self.linha_ana.premio_bonus, Decimal('150.00'))
         self.assertIsNone(self.linha_bruno.premio_bonus)
@@ -1289,6 +1309,7 @@ class GestorNaFolhaTests(BaseFolhaTestCase):
         services.recalcular_linha(self.linha_ana)
 
         self.assertEqual(self._salvar(self.linha_ana, 'premio_programa', '150,00').status_code, 200)
+        self._rh_aprova()
         self.client.post(reverse('folha:recalcular_linha', args=[self.linha_ana.id]))
 
         self.linha_ana.refresh_from_db()
@@ -1306,10 +1327,13 @@ class GestorNaFolhaTests(BaseFolhaTestCase):
     def test_remove_e_inclui_so_quem_e_da_equipe(self):
         self.assertEqual(self.client.post(reverse('folha:remover_linha', args=[self.linha_bruno.id])).status_code, 404)
         self.client.post(reverse('folha:remover_linha', args=[self.linha_ana.id]))
+        self._rh_aprova()
+        self.assertFalse(self.fechamento.linhas.filter(funcionario=self.ana).exists())
         self.linha_bruno.delete()  # o RH tirou o Bruno
 
         self.client.post(reverse('folha:incluir_funcionario', args=[self.fechamento.id]), {'funcionario': self.bruno.id})
         self.client.post(reverse('folha:incluir_funcionario', args=[self.fechamento.id]), {'funcionario': self.ana.id})
+        self._rh_aprova()
 
         self.assertCountEqual(
             self.fechamento.linhas.values_list('funcionario', flat=True), [self.ana.id, self.gestor.id],

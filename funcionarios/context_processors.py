@@ -1,10 +1,11 @@
 from django.conf import settings
 
+from folha.models import AlteracaoGestor
 from ponto.models import AjustePonto
 from terceiros.models import EmpresaTerceira
 
 from .models import (
-    AvisoFerias, FichaEPI, ItemEPI, OcorrenciaEPI, SolicitacaoFerias, SolicitacaoSenha, SolicitacaoTrocaEPI,
+    AvisoFerias, Documento, FichaEPI, ItemEPI, OcorrenciaEPI, SolicitacaoFerias, SolicitacaoSenha, SolicitacaoTrocaEPI,
     TermoComodato, Usuario,
 )
 from .perfis import responsavel_terceiro_de
@@ -46,8 +47,8 @@ def usuario_logado(request):
     if usuario.papel == 'gestor':
         contexto['badge_ferias_gestor'] = SolicitacaoFerias.objects.filter(
             status='pendente_gestor',
-            funcionario__setor=usuario.funcionario.setor,
-        ).count()
+            funcionario__setor__in=usuario.setores_da_equipe(),
+        ).exclude(funcionario=usuario.funcionario).count()
 
     if usuario.papel == 'gestor' or usuario.eh_dp_ou_rh():
         badge_concluir_ferias = 0
@@ -65,7 +66,6 @@ def usuario_logado(request):
         contexto['badge_ferias_total'] = contexto.get('badge_ferias_gestor', 0) + contexto.get('badge_ferias_rh', 0)
 
     if usuario.eh_dp_ou_rh():
-        contexto['badge_ajustes_pendentes'] = AjustePonto.objects.filter(status='pendente').count()
         # Empresas terceiras esperando uma ação do RH: gerar contrato ou validar
         # a documentação enviada pela prestadora.
         contexto['badge_terceiros'] = EmpresaTerceira.objects.filter(
@@ -75,11 +75,15 @@ def usuario_logado(request):
         contexto['badge_comodatos'] = TermoComodato.objects.filter(status='em_validacao').count()
         # Pedidos de nova senha feitos pela tela de login.
         contexto['badge_pedidos_senha'] = SolicitacaoSenha.pendentes().count()
-    elif usuario.papel == 'gestor':
-        # O gestor também analisa os pedidos de ajuste de ponto, mas só os da equipe.
-        contexto['badge_ajustes_pendentes'] = AjustePonto.objects.filter(
-            status='pendente', funcionario__in=usuario.equipe(),
-        ).count()
+        # O que os gestores mudaram no ponto e na folha e espera o RH.
+        contexto['badge_alteracoes_gestor'] = AlteracaoGestor.objects.filter(status='pendente').count()
+
+    if usuario.papel == 'gestor' or usuario.eh_dp_ou_rh():
+        # Pedidos dos colaboradores: primeiro o gestor da equipe, depois o RH. O
+        # gestor também confere os atestados que a equipe envia.
+        contexto['badge_ajustes_pendentes'] = (
+            AjustePonto.para_analisar(usuario).count() + Documento.atestados_para_o_gestor(usuario).count()
+        )
 
     if usuario.eh_seguranca_ou_rh():
         # Fichas de EPI que o colaborador já devolveu assinadas.

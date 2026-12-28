@@ -535,6 +535,10 @@ a.lista-agrupada__item:hover .lista-agrupada__acao {
 }
 .acoes-tabela a:hover, .acoes-tabela .btn-icone:hover { color: var(--color-primary); }
 /* Ícone clicável que não é link (ex.: abre um popup): mesma aparência dos links de ação. */
+/* Lixeira no fim de uma linha de lista (atestados e justificativas). */
+.item-excluir { display: inline; margin-left: 6px; }
+.item-excluir .btn-icone { color: var(--color-text-muted); vertical-align: middle; }
+.item-excluir .btn-icone:hover { color: var(--color-error); }
 .btn-icone {
     background: none;
     border: 0;
@@ -808,6 +812,8 @@ button:focus-visible, .btn:focus-visible {
 .badge-status--aprovada,
 .badge-status--aprovado { background-color: var(--color-success-bg); color: var(--color-success); }
 .badge-status--pendente,
+.badge-status--pendente_gestor,
+.badge-status--pendente_rh,
 .badge-status--sugestao,
 .badge-status--aguardando,
 .badge-status--pendente_documentos,
@@ -818,9 +824,11 @@ button:focus-visible, .btn:focus-visible {
 .badge-status--inativo,
 .badge-status--devolvido_total,
 .badge-status--devolvido_parcial,
+.badge-status--superada,
 .badge-status--adiada { background-color: var(--color-neutral-bg); color: var(--color-text-muted); }
 .badge-status--erro,
 .badge-status--extraviado,
+.badge-status--rejeitada,
 .badge-status--rejeitado { background-color: var(--color-error-bg); color: var(--color-error); }
 
 .mini-ponto-grid { display: flex; gap: 8px; }
@@ -2302,6 +2310,17 @@ form .login-campo input#password { padding-right: 46px; }
 .grade-folha__celula.is-erro input[type="text"] { border-color: var(--color-error); background-color: var(--color-error-bg); }
 .grade-folha__celula.is-erro input[type="checkbox"] { outline: 2px solid var(--color-error); }
 
+.grade-folha__celula.is-do-rh { background-color: var(--color-neutral-bg); }
+
+/* Alteração do gestor à espera do RH: o valor novo ao lado do que ainda vale. */
+.valor-pendente { display: block; font-size: 0.72rem; font-weight: 600; color: var(--color-pending); white-space: nowrap; cursor: help; }
+.alteracoes-pendentes ul { margin: 6px 0; padding-left: 18px; }
+.alteracoes-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.alteracoes-acoes input[type="text"] { flex: 1 1 220px; max-width: 420px; }
+/* Quebra linha: sem isto o botão Aprovar ficava fora da tela. */
+.alteracoes-tabela td { vertical-align: top; white-space: normal; }
+.alteracoes-tabela td.alteracoes-tabela__acoes { white-space: nowrap; }
+
 .grade-folha__acoes { white-space: nowrap; }
 .grade-folha__acoes form { display: inline; margin: 0; }
 .grade-folha__acoes .btn-icone { color: var(--color-text-muted); padding: 2px 4px; }
@@ -2515,6 +2534,8 @@ form .login-campo input#password { padding-right: 46px; }
 .tabela-compacta input.batida-input::placeholder { color: var(--color-text-muted); }
 .tabela-compacta input.batida-input--manual { border-bottom: 1px dashed var(--color-primary); }
 .tabela-compacta input.batida-input--alterada { border-color: var(--color-pending); background: var(--color-pending-bg); font-weight: 600; }
+/* O "+1" ao lado é o da batida antiga: some até salvar, quando o dia é recalculado. */
+.tabela-compacta input.batida-input--alterada ~ sup { visibility: hidden; }
 .tabela-compacta th.col-batida { text-align: center; }
 .tabela-compacta td.celula-ponto { padding-left: 10px; padding-right: 10px; text-align: center; }
 /* O "+1" fica fora do fluxo para não tirar a caixa do alinhamento da coluna. */

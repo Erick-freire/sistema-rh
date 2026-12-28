@@ -5,7 +5,8 @@
 // minuto, mais do que o proxy de produção espera por uma resposta.
 //
 // Grade: cada célula é salva sozinha assim que o RH sai dela (ou marca a
-// caixinha), e o servidor devolve o valor já formatado. Enter e as setas
+// caixinha), e o servidor devolve o valor já formatado. O que o gestor muda
+// espera o RH: a célula volta ao valor atual, com o novo embaixo ("→ 150,00"). Enter e as setas
 // para cima/baixo andam pela coluna, como numa planilha; Esc desfaz o que foi
 // digitado.
 //
@@ -104,6 +105,22 @@ document.addEventListener('DOMContentLoaded', function () {
         if (total) total.textContent = grade.querySelectorAll('input[data-campo="vale_alimentacao"]:checked').length;
     }
 
+    function atualizarPendente(celula, texto) {
+        var marca = celula.querySelector('[data-pendente]');
+        if (!texto) {
+            if (marca) marca.remove();
+            return;
+        }
+        if (!marca) {
+            marca = document.createElement('span');
+            marca.className = 'valor-pendente';
+            marca.setAttribute('data-pendente', '');
+            marca.title = 'Alteração do gestor aguardando o RH';
+            celula.appendChild(marca);
+        }
+        marca.textContent = texto;
+    }
+
     function mostrarErro(celula, input, mensagem) {
         celula.classList.add('is-erro');
         celula.title = mensagem;
@@ -147,6 +164,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 celula.title = dados.titulo;
                 celula.classList.add('is-salvo');
                 setTimeout(function () { celula.classList.remove('is-salvo'); }, 1200);
+                atualizarPendente(celula, dados.pendente);
                 atualizarAvisos(linha, dados.avisos);
                 atualizarValeAlimentacao(linha, input, dados.rastro);
             })

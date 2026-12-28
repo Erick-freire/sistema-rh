@@ -77,6 +77,7 @@
                 {% if linha.tem_pedido %}
                 <a href="{% url 'ponto:ajustes_pendentes' %}" class="item-card__subtitulo">{% icon 'alert-triangle' %} Tem correção solicitada</a>
                 {% endif %}
+                {% for a in linha.esperando_rh %}<span class="valor-pendente" title="Alteração do gestor aguardando o RH">{{ a.descricao }}: → {{ a.valor_novo }}</span>{% endfor %}
                 {% if linha.pode_alterar %}
                 <div class="ajustes-diarios__acoes">
                     <a href="{% url 'ponto:ajustar_marcacao' f.id dia|date:'Y-m-d' %}?tipo={{ dia_calc.tipo_sugerido }}&voltar={{ request.get_full_path|urlencode }}" class="btn-outline btn-sm">Lançar batida</a>

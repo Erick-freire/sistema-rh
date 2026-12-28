@@ -1,3 +1,4 @@
+{% load rh_icons %}
 {% comment %}
 Atestados de `funcionario` e o formulário para lançar outro (só os dias: o dia
 não vira falta nem tira a assiduidade). As outras justificativas (curso,
@@ -12,6 +13,13 @@ Espelho e cálculo.
         <li>
             {{ atestado.data_inicio|date:"d/m/Y" }} a {{ atestado.data_fim|date:"d/m/Y" }} — Atestado{% if atestado.minutos_abonados %} de comparecimento ({{ atestado.horas_abonadas_texto }} abonadas){% endif %}{% if atestado.motivo %} ({{ atestado.motivo }}){% endif %}
             {% if atestado.lancado_por %}<span style="color: var(--color-text-muted);">· lançado por {{ atestado.lancado_por.usuario.funcionario.nome|default:atestado.lancado_por.username }}</span>{% endif %}
+            <form method="post" action="{% url 'excluir_atestado' atestado.id %}" class="item-excluir">
+                {% csrf_token %}
+                {% if proxima %}<input type="hidden" name="proxima" value="{{ proxima }}">{% endif %}
+                <button type="submit" class="btn-icone" title="Excluir atestado" aria-label="Excluir atestado de {{ atestado.data_inicio|date:'d/m/Y' }}"
+                        data-confirmar-titulo="Excluir atestado"
+                        data-confirmar="Excluir o atestado de {{ atestado.data_inicio|date:'d/m/Y' }} a {{ atestado.data_fim|date:'d/m/Y' }}? Esses dias voltam ao cálculo normal do ponto.">{% icon 'trash' %}</button>
+            </form>
         </li>
         {% endfor %}
     </ul>

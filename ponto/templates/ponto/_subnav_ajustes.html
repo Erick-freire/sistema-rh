@@ -1,8 +1,12 @@
-{# Sub-abas de "Ajustes pendentes": o que o RH corrige por dia e o que o colaborador pediu. #}
+{# Sub-abas de "Ajustes pendentes": o que se corrige por dia, o que o colaborador pediu e o que o gestor mudou. #}
 <div class="tabs tabs--sub">
     <a href="{% url 'ponto:ajustes_diarios' %}" class="tabs__link{% if request.resolver_match.url_name == 'ajustes_diarios' %} is-ativo{% endif %}">Ajustes diários</a>
     <a href="{% url 'ponto:ajustes_pendentes' %}" class="tabs__link{% if request.resolver_match.url_name == 'ajustes_pendentes' %} is-ativo{% endif %}">
         Correções solicitadas
         {% if badge_ajustes_pendentes %}<span class="tabs__badge">{{ badge_ajustes_pendentes }}</span>{% endif %}
+    </a>
+    <a href="{% url 'folha:alteracoes' %}" class="tabs__link">
+        {% if usuario_atual.eh_dp_ou_rh %}Alterações dos gestores{% else %}Enviadas ao RH{% endif %}
+        {% if badge_alteracoes_gestor %}<span class="tabs__badge">{{ badge_alteracoes_gestor }}</span>{% endif %}
     </a>
 </div>

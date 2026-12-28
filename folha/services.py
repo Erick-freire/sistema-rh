@@ -8,6 +8,7 @@ periculosidade vêm copiados do fechamento anterior; o resto começa em branco
 (ver `models.CAMPOS_COPIADOS`).
 """
 import calendar
+import copy
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
@@ -18,8 +19,9 @@ from funcionarios.models import Funcionario, OcorrenciaEPI
 from funcionarios.utils import formatar_moeda
 from ponto.calculos import calcular_periodo
 
+from . import colunas
 from .colunas import SEIS_PORCENTO
-from .models import CAMPOS_COPIADOS, Fechamento, LinhaFechamento
+from .models import AlteracaoCelula, CAMPOS_COPIADOS, Fechamento, LinhaFechamento
 from .premios import RegrasDoMes
 
 
@@ -223,6 +225,48 @@ def recalcular_fechamento(fechamento):
     marcar_para_recalcular(fechamento)
     while calcular_pendentes(fechamento):
         pass
+
+
+def conferir_celula(linha, coluna, texto):
+    """(texto atual, texto novo) da célula, sem gravar nada. `colunas.ValorInvalido` se o digitado não serve."""
+    rascunho = copy.copy(linha)
+    colunas.gravar(rascunho, coluna, texto)
+    if coluna.tipo == 'vale_transporte' and (rascunho.vt_seis_porcento or rascunho.vt_valor):
+        if nao_usa_vale_transporte(linha.funcionario):
+            raise colunas.ValorInvalido(f'{linha.nome} informou que não usa vale-transporte: não pode ter desconto.')
+    return colunas.exibir_da_linha(linha, coluna), colunas.exibir_da_linha(rascunho, coluna)
+
+
+def gravar_celula(linha, coluna, texto, usuario, aprovado_por=None):
+    """
+    Grava a célula e o histórico (quem mudou, o valor antigo e o novo). Devolve a
+    `AlteracaoCelula`, ou None se o valor já era esse. `aprovado_por`: o RH/DP
+    que aprovou, quando `usuario` é um gestor.
+    """
+    antes, depois = conferir_celula(linha, coluna, texto)
+    colunas.gravar(linha, coluna, texto)
+    # Só a(s) coluna(s) da célula: outra pessoa pode estar editando outra célula da mesma linha.
+    linha.save(update_fields=['vt_seis_porcento', 'vt_valor'] if coluna.tipo == 'vale_transporte' else [coluna.campo])
+    if depois == antes:
+        return None
+    return AlteracaoCelula.objects.create(
+        linha=linha, campo=coluna.campo, valor_anterior=antes, valor_novo=depois,
+        alterado_por=usuario, aprovado_por=aprovado_por,
+    )
+
+
+def recalcular_ao_abrir(funcionario, inicio, fim=None):
+    """
+    O ponto de `funcionario` mudou entre `inicio` e `fim` (sem `fim`, dali em
+    diante): as linhas dele nos fechamentos abertos desses meses recalculam
+    quando alguém abrir a grade. O que foi ajustado à mão continua valendo.
+    """
+    linhas = LinhaFechamento.objects.filter(
+        funcionario=funcionario, fechamento__status='aberto', fechamento__competencia__gte=inicio.replace(day=1),
+    )
+    if fim is not None:
+        linhas = linhas.filter(fechamento__competencia__lte=fim)
+    linhas.update(ponto_pendente=True)
 
 
 def fechar(fechamento, usuario):
