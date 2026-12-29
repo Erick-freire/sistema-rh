@@ -12,6 +12,7 @@ Todo o protocolo abaixo foi validado ao vivo contra o relógio "PONTO
 SALGADINHO" (192.168.0.208): login, listar usuários, criar/atualizar/remover
 um usuário de teste, e ler marcações via get_afd.
 """
+import unicodedata
 from datetime import datetime
 
 import requests
@@ -55,6 +56,12 @@ class ControlIdUsuarioNaoEncontradoError(ControlIdAPIError):
     """update_users.fcgi para um CPF que ainda não existe no equipamento."""
 
 
+def _eh_usuario_nao_encontrado(mensagem):
+    """O texto muda por comando: "Usuário não encontrado" no update, "usuario não encontrado" no remove."""
+    sem_acento = unicodedata.normalize('NFKD', str(mensagem)).encode('ascii', 'ignore').decode('ascii')
+    return sem_acento.strip().lower() == 'usuario nao encontrado'
+
+
 def _base_url(equipamento):
     protocolo = 'https' if equipamento.usa_https else 'http'
     return f'{protocolo}://{equipamento.ip}:{equipamento.porta}'
@@ -95,7 +102,7 @@ def _post(equipamento, comando, payload, session=None, mode=None, esperar_texto=
 
     if not resposta.ok:
         mensagem = corpo.get('error', resposta.text[:300]) if isinstance(corpo, dict) else resposta.text[:300]
-        if mensagem == 'Usuário não encontrado':
+        if _eh_usuario_nao_encontrado(mensagem):
             raise ControlIdUsuarioNaoEncontradoError(mensagem)
         raise ControlIdAPIError(f'Erro retornado pelo equipamento {equipamento}: {mensagem}')
 
@@ -121,30 +128,69 @@ def get_about(equipamento, session):
     return _post(equipamento, 'get_about.fcgi', {}, session=session)
 
 
-def load_users(equipamento, session, cpfs=None, limit=100, offset=0):
+def usa_pis(equipamento, session):
+    """
+    True se o equipamento identifica as pessoas por PIS (ex.: PONTO ADM), mesmo
+    com `mode=671`: nele o usuário vem com o campo `pis` em vez de `cpf`, e só
+    `pis` é aceito em add/update/load. Sem ninguém cadastrado, assume CPF.
+    """
+    usuarios = load_users(equipamento, session, limit=1)
+    return bool(usuarios) and 'pis' in usuarios[0] and 'cpf' not in usuarios[0]
+
+
+def pis_gerado_do_cpf(cpf):
+    """
+    O "PIS" de 12 dígitos usado no relógio por PIS pra quem não tem PIS, igual
+    ao que o Secullum gera: 8 + 10 primeiros dígitos do CPF + dígito verificador
+    (módulo 11, pesos 2 a 9 da direita pra esquerda). Regra conferida contra os
+    23 cadastros desse tipo existentes no PONTO ADM em 29/12/2026.
+    """
+    base = '8' + cpf[:10]
+    soma = sum(int(digito) * (posicao % 8 + 2) for posicao, digito in enumerate(reversed(base)))
+    digito = 11 - soma % 11
+    return base + str(0 if digito >= 10 else digito)
+
+
+def load_users(equipamento, session, cpfs=None, limit=100, offset=0, por_pis=False):
     payload = {'limit': limit, 'offset': offset}
     if cpfs:
-        payload['users_cpf'] = [int(cpf) for cpf in cpfs]
+        payload['users_pis' if por_pis else 'users_cpf'] = [int(cpf) for cpf in cpfs]
 
     corpo = _post(equipamento, 'load_users.fcgi', payload, session=session, mode=MODE_671)
     return corpo.get('users', [])
 
 
-def buscar_usuario_por_cpf(equipamento, session, cpf):
-    usuarios = load_users(equipamento, session, cpfs=[cpf], limit=1, offset=0)
-    return usuarios[0] if usuarios else None
+def load_todos_usuarios(equipamento, session):
+    usuarios = []
+    while True:
+        pagina = load_users(equipamento, session, limit=100, offset=len(usuarios))
+        usuarios.extend(pagina)
+        if len(pagina) < 100:
+            return usuarios
 
 
-def add_user(equipamento, session, cpf, nome):
+def buscar_usuario_por_cpf(equipamento, session, cpf, por_pis=False):
+    """
+    Confere o identificador devolvido: o equipamento ignora em silêncio um
+    filtro que não conhece e devolve o primeiro usuário da lista (outra pessoa).
+    """
+    campo = 'pis' if por_pis else 'cpf'
+    for usuario in load_users(equipamento, session, cpfs=[cpf], limit=1, offset=0, por_pis=por_pis):
+        if int(usuario.get(campo) or 0) == int(cpf):
+            return usuario
+    return None
+
+
+def add_user(equipamento, session, cpf, nome, por_pis=False):
     _post(equipamento, 'add_users.fcgi', {
-        'users': [{'cpf': int(cpf), 'name': nome}],
+        'users': [{'pis' if por_pis else 'cpf': int(cpf), 'name': nome}],
     }, session=session, mode=MODE_671)
 
 
-def update_user(equipamento, session, cpf, nome):
-    """Levanta ControlIdUsuarioNaoEncontradoError se o CPF ainda não existe no equipamento."""
+def update_user(equipamento, session, cpf, nome, por_pis=False):
+    """Levanta ControlIdUsuarioNaoEncontradoError se o CPF/PIS ainda não existe no equipamento."""
     _post(equipamento, 'update_users.fcgi', {
-        'users': [{'cpf': int(cpf), 'name': nome}],
+        'users': [{'pis' if por_pis else 'cpf': int(cpf), 'name': nome}],
     }, session=session, mode=MODE_671)
 
 

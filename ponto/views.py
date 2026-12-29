@@ -770,9 +770,19 @@ def salvar_espelho_setor_view(request, setor_id):
     if not (voltar and url_has_allowed_host_and_scheme(voltar, allowed_hosts={request.get_host()}, require_https=request.is_secure())):
         voltar = f"{reverse('ponto:listar_calculo')}?filtro=setor&setor={setor.id}"
 
+    _salvar_batidas_de_varios(request, usuario.funcionarios_que_opera(), _chave_digitados_setor(setor))
+    return redirect(voltar)
+
+
+def _salvar_batidas_de_varios(request, permitidos, chave_digitados):
+    """
+    As caixas de várias pessoas (só de `permitidos`): grava todo mundo ou, com
+    qualquer erro, ninguém -- o digitado volta para a tela por `chave_digitados`.
+    """
+    usuario = request.user.usuario
     ids = {int(m[1]) for m in map(_PREFIXO_DE_FUNCIONARIO.match, request.POST) if m}
     pessoas = list(usuario.funcionarios_que_altera().filter(
-        id__in=usuario.funcionarios_que_opera().filter(id__in=ids).values('id'),
+        id__in=permitidos.filter(id__in=ids).values('id'),
     ).order_by('nome'))
     erros = []
     if len(pessoas) != len(ids):
@@ -790,7 +800,7 @@ def salvar_espelho_setor_view(request, setor_id):
             conferidos.append((funcionario, operacoes))
 
     if erros:
-        request.session[_chave_digitados_setor(setor)] = {
+        request.session[chave_digitados] = {
             chave: valor for chave, valor in request.POST.items() if _PREFIXO_DE_FUNCIONARIO.match(chave)
         }
         for erro in erros:
@@ -811,7 +821,6 @@ def salvar_espelho_setor_view(request, setor_id):
         )
     else:
         messages.warning(request, 'Nenhuma batida foi alterada.')
-    return redirect(voltar)
 
 
 def _nome_de_quem_lancou(user):
@@ -833,22 +842,14 @@ def _atestados_enviados(pessoas):
     return enviados
 
 
-def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
-    """
-    Batidas de um dia de todos do setor que batem ponto (os mesmos do PDF do
-    setor), para o RH corrigir pessoa por pessoa sem trocar de funcionário. Só
-    o dia escolhido é calculado: o período inteiro é só a navegação entre dias.
-    O gestor vê só quem é da equipe dele.
-    """
+def _espelho_de_varios_no_dia(request, pessoas, dia, chave_digitados):
+    """As batidas de `pessoas` num dia, em caixas, para `ponto/_espelho_setor_dia.html`."""
     hoje = timezone.localdate()
-    pessoas = espelho_pdf.funcionarios_do_setor(setor).filter(
-        id__in=request.user.usuario.funcionarios_que_opera().values('id'),
-    )
     alteraveis = set(
         request.user.usuario.funcionarios_que_altera().filter(id__in=pessoas.values('id')).values_list('id', flat=True)
     )
     # Depois de um "Salvar" com erro, as caixas voltam com o que foi digitado.
-    digitados = request.session.pop(_chave_digitados_setor(setor), {})
+    digitados = request.session.pop(chave_digitados, {})
     mes_fechado = bool(_meses_fechados(dia, dia))
     atestados_enviados = _atestados_enviados(pessoas)
     linhas = []
@@ -882,6 +883,27 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
                 if alteracao.tipo != 'batida' or alteracao.chave.startswith('batida:l:')
             ],
         })
+    return {
+        'dia': dia,
+        'mes_fechado': mes_fechado,
+        'linhas': linhas,
+        'numeros_dos_pares': range(1, MAX_PARES_EXIBIDOS + 1),
+        'algum_alteravel': bool(alteraveis),
+        'motivo_padrao': edicao_espelho.MOTIVO_PADRAO,
+        'pendencias': sum(1 for linha in linhas if linha['cor'] in ('pendente', 'rejeitado')),
+    }
+
+
+def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
+    """
+    Batidas de um dia de todos do setor que batem ponto (os mesmos do PDF do
+    setor), para o RH corrigir pessoa por pessoa sem trocar de funcionário. Só
+    o dia escolhido é calculado: o período inteiro é só a navegação entre dias.
+    O gestor vê só quem é da equipe dele.
+    """
+    pessoas = espelho_pdf.funcionarios_do_setor(setor).filter(
+        id__in=request.user.usuario.funcionarios_que_opera().values('id'),
+    )
 
     def url_do_dia(outro_dia):
         parametros = request.GET.copy()
@@ -898,19 +920,15 @@ def _espelho_do_setor_no_dia(request, setor, dia, data_inicio, data_fim):
     anterior = dia - timedelta(days=1)
     seguinte = dia + timedelta(days=1)
     return {
+        **_espelho_de_varios_no_dia(request, pessoas, dia, _chave_digitados_setor(setor)),
         'setor': setor,
-        'dia': dia,
-        'mes_fechado': mes_fechado,
-        'linhas': linhas,
-        'numeros_dos_pares': range(1, MAX_PARES_EXIBIDOS + 1),
-        'algum_alteravel': bool(alteraveis),
-        'motivo_padrao': edicao_espelho.MOTIVO_PADRAO,
+        'titulo': setor.nome,
+        'url_salvar': reverse('ponto:salvar_espelho_setor', args=[setor.id]),
         'dias': dias,
         'url_anterior': url_do_dia(anterior) if anterior >= data_inicio else None,
         'url_seguinte': url_do_dia(seguinte) if seguinte <= data_fim else None,
         'posicao': (dia - data_inicio).days + 1,
         'total_dias': total_dias,
-        'pendencias': sum(1 for linha in linhas if linha['cor'] in ('pendente', 'rejeitado')),
     }
 
 
@@ -1184,11 +1202,36 @@ def _com_correcao(dia, hoje):
     return dia
 
 
+_CHAVE_DIGITADOS_EQUIPE = 'espelho_equipe_digitado'
+
+
 @login_required
 @papel_required('gestor')
 def ponto_equipe_view(request):
     hoje = timezone.now().date()
     data = min(_data_do_get(request, 'data', hoje), hoje)
+
+    # Gestor com acesso de RH (a gestora do RH fecha o ponto da própria equipe): o dia
+    # inteiro editável, como o espelho do setor, com todos os setores dele juntos.
+    if request.user.usuario.eh_dp_ou_rh():
+        def url_do_dia(outro_dia):
+            return f"{reverse('ponto:ponto_equipe')}?data={outro_dia.isoformat()}"
+        return render(request, 'ponto/ponto_equipe.html', {
+            'data': data,
+            'data_inicio': data.replace(day=1).isoformat(),
+            'data_fim': data.isoformat(),
+            'depende_do_rh': False,
+            'esp': {
+                **_espelho_de_varios_no_dia(
+                    request, _funcionarios_da_equipe(request.user.usuario), data, _CHAVE_DIGITADOS_EQUIPE,
+                ),
+                'equipe': True,
+                'titulo': 'Minha equipe',
+                'url_salvar': reverse('ponto:salvar_ponto_equipe'),
+                'url_anterior': url_do_dia(data - timedelta(days=1)),
+                'url_seguinte': url_do_dia(data + timedelta(days=1)) if data < hoje else None,
+            },
+        })
 
     linhas = []
     for funcionario in _funcionarios_da_equipe(request.user.usuario):
@@ -1205,6 +1248,15 @@ def ponto_equipe_view(request):
         'dia_seguinte': (data + timedelta(days=1)).isoformat() if data < hoje else None,
         'eh_hoje': data == hoje,
     })
+
+
+@login_required
+@papel_required('gestor')
+@require_POST
+def salvar_ponto_equipe_view(request):
+    """"Salvar alterações" do Ponto da Equipe: só quem é da equipe, mesmo para quem tem acesso de RH."""
+    _salvar_batidas_de_varios(request, _funcionarios_da_equipe(request.user.usuario), _CHAVE_DIGITADOS_EQUIPE)
+    return _voltar_para(request, 'ponto:ponto_equipe')
 
 
 @login_required

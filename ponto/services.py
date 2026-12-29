@@ -1,5 +1,6 @@
 import hashlib
 import re
+import unicodedata
 from datetime import datetime, time, timedelta
 
 from django.db import close_old_connections, connection, transaction
@@ -81,6 +82,71 @@ def testar_conexao(equipamento):
     return True, None
 
 
+def _normaliza_nome(nome):
+    sem_acento = unicodedata.normalize('NFKD', nome or '').encode('ascii', 'ignore').decode('ascii')
+    return ' '.join(sem_acento.upper().split())
+
+
+def _identificadores_por_pis(sincronizacao):
+    """Por quais números a pessoa pode estar num relógio por PIS, do mais certo pro menos."""
+    funcionario = sincronizacao.funcionario
+    candidatos = [
+        sincronizacao.id_usuario_dispositivo,
+        funcionario.pis,
+        client.pis_gerado_do_cpf(funcionario.cpf),
+    ]
+    return list(dict.fromkeys(c for c in candidatos if c))
+
+
+def _identificador_pelo_nome(equipamento, session, funcionario):
+    """
+    Quem já está no relógio com um PIS que o RH não tem: acha pelo nome completo
+    (mesma regra de `reconciliar_funcionarios_equipamento`), pra não duplicar o
+    cadastro sem a biometria. Com homônimos não dá pra decidir -- vira erro.
+    """
+    from funcionarios.models import Funcionario
+
+    nome = _normaliza_nome(funcionario.nome)
+    no_relogio = [
+        str(usuario['pis'])
+        for usuario in client.load_todos_usuarios(equipamento, session)
+        if usuario.get('pis') and _normaliza_nome(usuario.get('name')) == nome
+    ]
+    if not no_relogio:
+        return None
+
+    no_rh = sum(_normaliza_nome(n) == nome for n in Funcionario.objects.values_list('nome', flat=True))
+    if len(no_relogio) > 1 or no_rh > 1:
+        raise ControlIdAPIError(
+            f'Há homônimos de {funcionario.nome} no RH ou no equipamento {equipamento}: '
+            'preencha o PIS na ficha para identificar a pessoa certa.'
+        )
+    return no_relogio[0]
+
+
+def _cadastrar_ou_atualizar_por_pis(equipamento, session, sincronizacao):
+    """
+    Relógio que identifica por PIS (ADM): procura a pessoa pelos números que ela
+    pode ter lá e depois pelo nome; só cadastra se não achar, com o PIS dela ou,
+    sem PIS, com o número gerado do CPF. Devolve o identificador usado.
+    """
+    funcionario = sincronizacao.funcionario
+    identificador = next(
+        (
+            candidato for candidato in _identificadores_por_pis(sincronizacao)
+            if client.buscar_usuario_por_cpf(equipamento, session, candidato, por_pis=True)
+        ),
+        None,
+    ) or _identificador_pelo_nome(equipamento, session, funcionario)
+
+    if identificador:
+        client.update_user(equipamento, session, identificador, funcionario.nome, por_pis=True)
+    else:
+        identificador = funcionario.pis or client.pis_gerado_do_cpf(funcionario.cpf)
+        client.add_user(equipamento, session, identificador, funcionario.nome, por_pis=True)
+    return identificador
+
+
 def _cadastrar_ou_atualizar(equipamento, session, sincronizacao):
     """
     Usa o identificador já registrado no equipamento (`id_usuario_dispositivo`)
@@ -92,15 +158,19 @@ def _cadastrar_ou_atualizar(equipamento, session, sincronizacao):
     identificador de verdade (primeiro cadastro).
     """
     funcionario = sincronizacao.funcionario
-    identificador = sincronizacao.id_usuario_dispositivo or funcionario.cpf
+    por_pis = client.usa_pis(equipamento, session)
 
-    try:
-        client.update_user(equipamento, session, identificador, funcionario.nome)
-    except ControlIdUsuarioNaoEncontradoError:
-        identificador = funcionario.cpf
-        client.add_user(equipamento, session, identificador, funcionario.nome)
+    if por_pis:
+        identificador = _cadastrar_ou_atualizar_por_pis(equipamento, session, sincronizacao)
+    else:
+        identificador = sincronizacao.id_usuario_dispositivo or funcionario.cpf
+        try:
+            client.update_user(equipamento, session, identificador, funcionario.nome)
+        except ControlIdUsuarioNaoEncontradoError:
+            identificador = funcionario.cpf
+            client.add_user(equipamento, session, identificador, funcionario.nome)
 
-    usuario_no_equipamento = client.buscar_usuario_por_cpf(equipamento, session, identificador)
+    usuario_no_equipamento = client.buscar_usuario_por_cpf(equipamento, session, identificador, por_pis=por_pis)
     tem_biometria = bool(usuario_no_equipamento and usuario_no_equipamento.get('templates_count'))
 
     sincronizacao.id_usuario_dispositivo = identificador
@@ -121,11 +191,16 @@ def _desativar(equipamento, session, sincronizacao):
     obrigados a aceitar marcação manual mesmo sem cadastro -- confirmar esse
     detalhe legal antes de depender só disto para "bloquear" o funcionário.
     """
-    identificador = sincronizacao.id_usuario_dispositivo or sincronizacao.funcionario.cpf
-    try:
-        client.remove_user(equipamento, session, identificador)
-    except ControlIdUsuarioNaoEncontradoError:
-        pass  # já não existia no equipamento -- objetivo alcançado de qualquer forma
+    if client.usa_pis(equipamento, session):
+        identificadores = _identificadores_por_pis(sincronizacao)
+    else:
+        identificadores = [sincronizacao.id_usuario_dispositivo or sincronizacao.funcionario.cpf]
+
+    for identificador in identificadores:
+        try:
+            client.remove_user(equipamento, session, identificador)
+        except ControlIdUsuarioNaoEncontradoError:
+            pass  # já não existia no equipamento -- objetivo alcançado de qualquer forma
 
     sincronizacao.status = 'sincronizado'
 
@@ -227,7 +302,9 @@ def funcionarios_por_identificador(equipamento):
     O primeiro existe por causa do relógio ADM: pra quem não tem PIS, o Secullum
     cadastrou lá um "PIS" de 12 dígitos começando com 8, parecido com o CPF mas
     nem sempre igual (CPF 70819163171, no relógio 870819163173). Só com o CPF/PIS
-    do cadastro as batidas dessas pessoas ficavam sem funcionário.
+    do cadastro as batidas dessas pessoas ficavam sem funcionário. Esse número
+    gerado também entra no segundo mapa, então a batida acha o dono mesmo que o
+    vínculo com o relógio nunca tenha sido gravado (matrícula 1467, dez/2026).
     """
     from funcionarios.models import Funcionario
 
@@ -241,7 +318,7 @@ def funcionarios_por_identificador(equipamento):
 
     por_documento = {}
     for funcionario_id, cpf, pis, status in Funcionario.objects.values_list('id', 'cpf', 'pis', 'status'):
-        for valor in (cpf, pis):
+        for valor in (cpf, pis, client.pis_gerado_do_cpf(cpf)):
             numero = _como_numero(valor)
             # Mesmo CPF em dois cadastros (ex.: readmissão): fica o ativo.
             if numero and (numero not in por_documento or status == 'ativo'):

@@ -2,7 +2,8 @@
 Espelho do setor, um dia por "página": as batidas de todos do setor naquele dia,
 em caixas de texto como no espelho individual (um "Salvar" grava todo mundo) e
 o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
-`form=` porque cada linha já tem os forms de Abonar/Compensar (form não aninha). Espera `esp` (ver ponto.views._espelho_do_setor_no_dia).
+`form=` porque cada linha já tem os forms de Abonar/Compensar (form não aninha). Espera `esp`
+(ver ponto.views._espelho_do_setor_no_dia). Também é o Ponto da Equipe do gestor com acesso de RH (`esp.equipe`).
 {% endcomment %}
 {% load rh_icons %}
 {% load ponto_extras %}
@@ -10,8 +11,8 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
 <div class="card">
     <div class="card__header">
         <span class="card__title">
-            {{ esp.setor.nome }} — {{ esp.dia|date:'l, d/m/Y' }}
-            <span class="espelho-ajuda">(dia {{ esp.posicao }} de {{ esp.total_dias }})</span>
+            {{ esp.titulo }} — {{ esp.dia|date:'l, d/m/Y' }}
+            {% if esp.total_dias %}<span class="espelho-ajuda">(dia {{ esp.posicao }} de {{ esp.total_dias }})</span>{% endif %}
         </span>
         <div class="espelho-setor-nav">
             {% if esp.url_anterior %}
@@ -41,7 +42,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
     {% if esp.linhas %}
     <p class="espelho-ajuda" style="margin-bottom: 10px;">
         {{ esp.linhas|length }} pessoa{{ esp.linhas|length|pluralize }}{% if esp.pendencias %} · <strong>{{ esp.pendencias }} com pendência</strong>{% endif %}.
-        Digite os horários (ex.: 0805 vira 08:05) e clique em {% if depende_do_rh %}Enviar ao RH, embaixo, para mandar{% else %}Salvar, embaixo, para gravar{% endif %} todo mundo de uma vez; "Lançar atestado" abona só este dia e pede o arquivo do atestado;
+        Digite os horários (ex.: 0805 vira 08:05) e clique em {% if depende_do_rh %}Enviar ao RH, embaixo, para mandar{% else %}{% if esp.equipe %}Salvar alterações{% else %}Salvar{% endif %}, embaixo, para gravar{% endif %} todo mundo de uma vez; "Lançar atestado" abona só este dia e pede o arquivo do atestado;
         "Compensar em outro dia" registra a falta ou o atraso combinado para ser pago com as horas de outro dia.
     </p>
     <div class="table-responsive">
@@ -62,6 +63,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
                     <td>
                         <a href="{% url 'ponto:listar_calculo' %}?funcionario={{ f.id }}&data_inicio={{ data_inicio }}&data_fim={{ data_fim }}" title="Abrir o espelho do período de {{ f.nome }}">{{ f.nome }}</a>
                         {% if f.matricula %}<span class="espelho-ajuda">· {{ f.matricula }}</span>{% endif %}
+                        {% if esp.equipe %}<br><span class="espelho-ajuda">{{ f.setor }}</span>{% endif %}
                         {% if linha.cor != 'aprovado' %}<br><span class="badge-status badge-status--{{ linha.cor }}">{{ linha.situacao }}</span>{% endif %}
                         {% for a in linha.outras_pendentes %}<br><span class="valor-pendente" title="Alteração do gestor aguardando o RH">{{ a.descricao }}: → {{ a.valor_novo }}</span>{% endfor %}
                     </td>
@@ -118,7 +120,7 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
         {% csrf_token %}
         <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
     </form>
-    <form method="post" action="{% url 'ponto:salvar_espelho_setor' esp.setor.id %}" id="espelho-setor-form" data-espelho-edicao class="espelho-salvar">
+    <form method="post" action="{{ esp.url_salvar }}" id="espelho-setor-form" data-espelho-edicao class="espelho-salvar">
         {% csrf_token %}
         <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
         <p class="espelho-ajuda">
@@ -128,12 +130,12 @@ o abono por atestado. As caixas ficam ligadas ao form de salvar pelo atributo
         <div class="espelho-salvar__acoes">
             <span class="espelho-ajuda" data-espelho-alteracoes></span>
             <input type="text" name="motivo" maxlength="500" placeholder="Motivo (opcional): {{ esp.motivo_padrao }}" aria-label="Motivo das correções">
-            <button type="button" class="btn-outline" data-espelho-desfazer disabled>Desfazer</button>
-            <button type="submit" class="btn-primario" data-espelho-salvar disabled>{% icon 'check-circle' %} {% if depende_do_rh %}Enviar ao RH{% else %}Salvar{% endif %}</button>
+            <button type="button" class="btn-outline" data-espelho-desfazer disabled>{% if esp.equipe %}Cancelar alterações{% else %}Desfazer{% endif %}</button>
+            <button type="submit" class="btn-primario" data-espelho-salvar disabled>{% icon 'check-circle' %} {% if depende_do_rh %}Enviar ao RH{% elif esp.equipe %}Salvar alterações{% else %}Salvar{% endif %}</button>
         </div>
     </form>
     {% endif %}
     {% else %}
-        <p class="espelho-ajuda">Nenhum funcionário ativo que bate ponto neste setor.</p>
+        <p class="espelho-ajuda">Nenhum funcionário ativo que bate ponto {% if esp.equipe %}nos seus setores{% else %}neste setor{% endif %}.</p>
     {% endif %}
 </div>

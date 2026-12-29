@@ -4,6 +4,13 @@
 {% block titulo %}Ponto da Equipe{% endblock %}
 
 {% block conteudo %}
+{% if esp %}
+<h1>Ponto da equipe</h1>
+<p class="item-card__subtitulo" style="margin-bottom: 20px;">
+    Só quem trabalha nos seus setores. O que você salvar aqui já vale no espelho e no cálculo da folha.
+</p>
+{% include 'ponto/_espelho_setor_dia.html' %}
+{% else %}
 {% include 'ponto/_ponto_header.html' %}
 {% include 'ponto/_subnav.html' %}
 <p class="item-card__subtitulo" style="margin-bottom: 16px;">
@@ -49,4 +56,5 @@
         {% endfor %}
     </div>
 </div>
+{% endif %}
 {% endblock %}

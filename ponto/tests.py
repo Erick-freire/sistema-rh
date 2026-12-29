@@ -2,6 +2,7 @@ import tempfile
 import threading
 from datetime import date, time, datetime, timedelta
 from decimal import Decimal
+from unittest import addModuleCleanup
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -17,7 +18,10 @@ from folha import aprovacao
 from folha.models import AlteracaoGestor, Fechamento
 from funcionarios.models import Atestado, Funcionario, Setor, SolicitacaoFerias, Usuario
 from .calculos import calcular_periodo, intervalo_curto, intervalo_minimo, situacao_do_dia, valores_do_periodo
-from .controlid_client import ControlIdAPIError, ControlIdTimeoutError, ControlIdUsuarioNaoEncontradoError
+from .controlid_client import (
+    ControlIdAPIError, ControlIdTimeoutError, ControlIdUsuarioNaoEncontradoError, _eh_usuario_nao_encontrado,
+    usa_pis as USA_PIS,  # a original: `setUpModule` substitui a do módulo
+)
 from .models import (
     AjustePonto, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia,
     MarcacaoRelogio, SincronizacaoFuncionario, TrocaDeDia,
@@ -25,11 +29,20 @@ from .models import (
 from .services import (
     _hash_dados_funcionario,
     coletar_marcacoes,
+    funcionario_da_marcacao,
+    funcionarios_por_identificador,
     inicio_da_revinculacao,
     processar_pendencias,
     resumo_marcacoes_sem_funcionario,
     sincronizar_funcionario_no_equipamento,
 )
+
+
+def setUpModule():
+    # Por padrão os relógios dos testes identificam por CPF; sem isto a detecção iria à rede.
+    patcher = patch('ponto.services.client.usa_pis', return_value=False)
+    patcher.start()
+    addModuleCleanup(patcher.stop)
 
 
 def _criar_funcionario(**kwargs):
@@ -282,6 +295,101 @@ class CadastroNoEquipamentoTests(TestCase):
         self.assertEqual(MarcacaoRelogio.objects.filter(funcionario=funcionario).count(), 1)
 
 
+class RelogioPorPisTests(TestCase):
+    """PONTO ADM: só aceita o campo `pis` e ignora em silêncio o filtro por CPF."""
+
+    CPF = '07920041597'
+    GERADO = '807920041599'  # número real do relógio
+
+    def setUp(self):
+        self.usuarios = {15524110520: {'name': 'OUTRA PESSOA', 'pis': 15524110520, 'templates_count': 2}}
+        self.equipamento = _criar_equipamento()
+        for alvo, novo in (
+            ('ponto.services.client.usa_pis', lambda *a: True),
+            ('ponto.services.client.login', lambda *a: 'sessao-fake'),
+            ('ponto.controlid_client._post', self._post),
+        ):
+            patcher = patch(alvo, novo)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _post(self, equipamento, comando, payload, **kwargs):
+        if comando == 'load_users.fcgi':
+            filtro = payload.get('users_pis')
+            achados = [u for pis, u in self.usuarios.items() if not filtro or pis in filtro]
+            return {'users': achados[payload['offset']:payload['offset'] + payload['limit']]}
+        for usuario in payload['users']:
+            if comando == 'remove_users.fcgi':
+                if usuario not in self.usuarios:
+                    raise ControlIdUsuarioNaoEncontradoError('usuario não encontrado')
+                del self.usuarios[usuario]
+                continue
+            if 'pis' not in usuario:
+                raise ControlIdAPIError("'pis' em formato incorreto")
+            if comando == 'update_users.fcgi' and usuario['pis'] not in self.usuarios:
+                raise ControlIdUsuarioNaoEncontradoError('Usuário não encontrado')
+            self.usuarios.setdefault(usuario['pis'], {'pis': usuario['pis'], 'templates_count': 0})['name'] = usuario['name']
+        return {}
+
+    def _sincronizar(self, **kwargs):
+        funcionario = _criar_funcionario(**{'cpf': self.CPF, **kwargs})
+        sincronizacao = SincronizacaoFuncionario.objects.get(funcionario=funcionario)
+        sincronizar_funcionario_no_equipamento(sincronizacao)
+        sincronizacao.refresh_from_db()
+        return sincronizacao
+
+    def test_sem_pis_cadastra_com_o_numero_gerado(self):
+        sincronizacao = self._sincronizar()
+        self.assertEqual(sincronizacao.id_usuario_dispositivo, self.GERADO)
+        self.assertEqual(sincronizacao.status, 'aguardando_biometria')  # e não a biometria de outra pessoa
+        self.assertIn(int(self.GERADO), self.usuarios)
+
+    def test_com_pis_cadastra_com_o_pis(self):
+        self.assertEqual(self._sincronizar(pis='20945546178').id_usuario_dispositivo, '20945546178')
+
+    def test_ja_cadastrado_com_numero_gerado_nao_duplica_mesmo_com_pis_na_ficha(self):
+        self.usuarios[int(self.GERADO)] = {'name': 'ANA', 'pis': int(self.GERADO), 'templates_count': 1}
+        sincronizacao = self._sincronizar(pis='20945546178')
+        self.assertEqual((sincronizacao.id_usuario_dispositivo, sincronizacao.status), (self.GERADO, 'sincronizado'))
+        self.assertEqual(len(self.usuarios), 2)
+
+    def test_ja_cadastrado_com_pis_desconhecido_e_achado_pelo_nome(self):
+        self.usuarios[20945546178] = {'name': 'ANA  SILVA', 'pis': 20945546178, 'templates_count': 1}
+        self.assertEqual(self._sincronizar(nome='Ána Silva').id_usuario_dispositivo, '20945546178')
+        self.assertEqual(len(self.usuarios), 2)
+
+    def test_homonimo_no_relogio_vira_erro_em_vez_de_vincular_errado(self):
+        for pis in (20945546178, 13843335167):
+            self.usuarios[pis] = {'name': 'ANA SILVA', 'pis': pis, 'templates_count': 1}
+        sincronizacao = self._sincronizar()
+        self.assertEqual(sincronizacao.status, 'erro')
+        self.assertIn('homônimos', sincronizacao.ultimo_erro)
+        self.assertEqual(len(self.usuarios), 3)
+
+    def test_desativar_remove_pelo_numero_gerado_mesmo_sem_vinculo(self):
+        self.usuarios[int(self.GERADO)] = {'name': 'ANA', 'pis': int(self.GERADO), 'templates_count': 1}
+        self.assertEqual(self._sincronizar(status='inativo').status, 'sincronizado')
+        self.assertEqual(list(self.usuarios), [15524110520])
+
+    def test_batida_com_numero_gerado_acha_o_dono_sem_vinculo(self):
+        funcionario = _criar_funcionario(cpf=self.CPF)
+        mapas = funcionarios_por_identificador(self.equipamento)
+        registro = {'prefixo': '8', 'identificador': '07920041599'}
+        self.assertEqual(funcionario_da_marcacao(registro, mapas), funcionario.id)
+
+
+class ClienteControlIdTests(SimpleTestCase):
+    def test_reconhece_nao_encontrado_nas_duas_grafias(self):
+        self.assertTrue(_eh_usuario_nao_encontrado('Usuário não encontrado'))
+        self.assertTrue(_eh_usuario_nao_encontrado('usuario não encontrado'))
+        self.assertFalse(_eh_usuario_nao_encontrado("'pis' em formato incorreto"))
+
+    def test_detecta_relogio_por_pis(self):
+        for usuarios, esperado in (([{'pis': 1}], True), ([{'cpf': 1}], False), ([], False)):
+            with patch('ponto.controlid_client.load_users', return_value=usuarios):
+                self.assertEqual(USA_PIS(None, 's'), esperado)
+
+
 class ColetaMarcacoesTests(TestCase):
     """Itens 7, 8 e 9: coleta em background, imutabilidade e idempotência."""
 
@@ -343,17 +451,16 @@ class ColetaMarcacoesTests(TestCase):
 
     @patch('ponto.services.client.login', return_value='sessao-fake')
     def test_coleta_usa_o_identificador_que_o_relogio_usa_pra_pessoa(self, mock_login):
-        # Caso real (matrícula 1225): no ADM o Secullum cadastrou um "PIS" de 12
-        # dígitos (870819163173), diferente do CPF (70819163171). A reconciliação
-        # já sabe disso; a coleta tem que usar.
+        # No ADM a pessoa está por um PIS que o RH não tem na ficha. A
+        # reconciliação já sabe disso; a coleta tem que usar.
         adm = _criar_equipamento(nome='PONTO ADM', ip='192.168.1.71')
         outro = _criar_equipamento(nome='PONTO FARINHA', ip='192.168.1.72')
         funcionario = _criar_funcionario(cpf='70819163171')
         SincronizacaoFuncionario.objects.update_or_create(
             funcionario=funcionario, equipamento=adm,
-            defaults={'id_usuario_dispositivo': '870819163173', 'status': 'sincronizado'},
+            defaults={'id_usuario_dispositivo': '20945546178', 'status': 'sincronizado'},
         )
-        linha = self._linha_afd(1, '70819163173', '2026-10-09T07:16:00-0300', prefixo='8')
+        linha = self._linha_afd(1, '20945546178', '2026-10-09T07:16:00-0300', prefixo='0')
 
         with patch('ponto.services.client.get_afd', return_value=linha):
             coletar_marcacoes(adm)
@@ -361,6 +468,18 @@ class ColetaMarcacoesTests(TestCase):
 
         self.assertEqual(MarcacaoRelogio.objects.get(equipamento=adm).funcionario, funcionario)
         self.assertIsNone(MarcacaoRelogio.objects.get(equipamento=outro).funcionario)
+
+    @patch('ponto.services.client.login', return_value='sessao-fake')
+    def test_numero_gerado_do_cpf_vale_em_qualquer_relogio_e_sem_vinculo(self, mock_login):
+        # Caso real (matrícula 1467, dez/2026): 77 batidas no ADM sem dono, sem vínculo gravado.
+        equipamento = _criar_equipamento()
+        funcionario = _criar_funcionario(cpf='07920041597')
+        linha = self._linha_afd(1, '07920041599', '2026-12-01T09:05:00-0300', prefixo='8')
+
+        with patch('ponto.services.client.get_afd', return_value=linha):
+            coletar_marcacoes(equipamento)
+
+        self.assertEqual(MarcacaoRelogio.objects.get().funcionario, funcionario)
 
     @patch('ponto.services.client.login', return_value='sessao-fake')
     def test_cpf_com_zero_na_frente_casa_com_o_cadastro(self, mock_login):
@@ -2442,6 +2561,41 @@ class PontoEquipeViewTests(TestCase):
         self.assertEqual(funcionarios, [self.membro])
         self.assertEqual(resposta.context['linhas'][0]['situacao_texto'], 'OK')
         self.assertNotContains(resposta, 'Meu Ponto')
+
+    def test_gestor_com_acesso_de_rh_edita_o_dia_so_da_equipe(self):
+        segunda = date(2026, 8, 3)
+        tela = reverse('ponto:ponto_equipe') + f'?data={segunda.isoformat()}'
+        salvar = reverse('ponto:salvar_ponto_equipe')
+        self.assertNotContains(self.client.get(tela), 'data-espelho-salvar')  # o gestor comum continua como estava
+        Usuario.objects.filter(funcionario=self.gestor).update(acesso_rh=True)
+        _bater_ponto(self.membro, self.equipamento, segunda, '08:00', '12:00', '13:00')
+
+        resposta = self.client.get(tela)
+        self.assertEqual([linha['funcionario'] for linha in resposta.context['esp']['linhas']], [self.membro])
+        for texto in ('Salvar alterações', 'Cancelar alterações', salvar):
+            self.assertContains(resposta, texto)
+
+        def dados(funcionario, horario):
+            campos = {'proxima': tela}
+            for linha in self.client.get(tela).context['esp']['linhas']:
+                for celula in linha['celulas']:
+                    campos[celula['nome']], campos[celula['nome_origem']] = celula['valor'], celula['origem']
+            campos[f'f{funcionario.id}_b_20260803_3'] = horario
+            campos.setdefault(f'f{funcionario.id}_o_20260803_3', '')
+            return campos
+
+        # Horário inválido: nada é gravado e o digitado volta para a tela.
+        resposta = self.client.post(salvar, dados(self.membro, '99:99'), follow=True)
+        self.assertContains(resposta, '99:99')
+        self.assertFalse(AjustePonto.objects.exists())
+        # Quem não é da equipe não é alterado por aqui, mesmo com o acesso de RH.
+        self.client.post(salvar, dados(self.de_fora, '17:00'))
+        self.assertFalse(AjustePonto.objects.exists())
+        self.client.get(tela)
+
+        self.assertRedirects(self.client.post(salvar, dados(self.membro, '17:00')), tela)
+        ajuste = AjustePonto.objects.get()
+        self.assertEqual((ajuste.funcionario, ajuste.status, ajuste.horario_ajustado), (self.membro, 'aprovado', time(17)))
 
     def test_espelho_de_funcionario_de_outro_setor_da_404(self):
         self.assertEqual(

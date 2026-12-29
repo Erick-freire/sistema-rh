@@ -44,6 +44,7 @@ urlpatterns = [
 
     # Gestor -- não bate ponto, acompanha o da equipe
     path('equipe/', views.ponto_equipe_view, name='ponto_equipe'),
+    path('equipe/salvar/', views.salvar_ponto_equipe_view, name='salvar_ponto_equipe'),
     path('equipe/<int:funcionario_id>/', views.ponto_equipe_funcionario_view, name='ponto_equipe_funcionario'),
 
     # RH — ajustes do dia e fila de aprovação
