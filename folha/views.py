@@ -274,9 +274,10 @@ def _total_a_aprovar(request, fechamento):
 @require_POST
 def salvar_celula_view(request, linha_id):
     """
-    Grava uma célula da grade (a tela salva cada célula assim que o RH sai dela)
-    e guarda no histórico quem mudou, o valor antigo e o novo. Do gestor, o valor
-    novo fica pendente ao lado do atual até o RH aprovar.
+    Grava uma célula da grade e guarda no histórico quem mudou, o valor antigo e
+    o novo. A tela do fechamento manda as células mudadas, uma a uma, no "Salvar
+    alterações" (RH/DP) ou "Enviar ao RH" (gestor); a do vale-alimentação, a cada
+    clique. Do gestor, o valor novo fica pendente ao lado do atual até o RH aprovar.
     """
     linha = _linha_ou_404(request, linha_id)
     if not request.user.usuario.pode_alterar_ponto_e_folha_de(linha.funcionario):

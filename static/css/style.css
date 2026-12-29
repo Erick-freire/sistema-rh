@@ -2312,6 +2312,14 @@ form .login-campo input#password { padding-right: 46px; }
 
 .grade-folha__celula.is-do-rh { background-color: var(--color-neutral-bg); }
 
+/* O que mudou na grade e ainda não foi salvo (RH/DP) ou enviado ao RH (gestor). */
+.folha-envio { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: 10px; }
+.folha-envio__texto { flex: 1 1 220px; font-size: 0.85rem; color: var(--color-text-muted); }
+.folha-envio__texto.is-pendente { font-weight: 600; color: var(--color-pending); }
+.folha-envio__texto.is-erro { font-weight: 600; color: var(--color-error); }
+.grade-folha__celula.is-nao-enviada:not(.is-erro) input[type="text"] { border: 1px dashed var(--color-pending); }
+.grade-folha__celula.is-nao-enviada:not(.is-erro) input[type="checkbox"] { outline: 2px dashed var(--color-pending); outline-offset: 1px; }
+
 /* Alteração do gestor à espera do RH: o valor novo ao lado do que ainda vale. */
 .valor-pendente { display: block; font-size: 0.72rem; font-weight: 600; color: var(--color-pending); white-space: nowrap; cursor: help; }
 .alteracoes-pendentes ul { margin: 6px 0; padding-left: 18px; }

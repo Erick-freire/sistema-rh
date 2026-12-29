@@ -35,7 +35,7 @@
 {% if fechamento.aberto %}
     {% if not usuario_atual.eh_dp_ou_rh %}
     <div class="alert alert--aviso">{% icon 'alert-triangle' %}
-        <span>O que você mudar aqui vai para o RH aprovar: o valor novo aparece embaixo do atual, com uma seta, até a resposta. Com {% icon 'lock' %}, o RH já definiu o valor.</span>
+        <span>O que você mudar na grade só vai para o RH quando clicar em <strong>Enviar ao RH</strong>. Depois de enviado, o valor novo aparece embaixo do atual, com uma seta, até a resposta. Com {% icon 'lock' %}, o RH já definiu o valor.</span>
     </div>
     {% endif %}
     {% if mes_em_andamento %}
@@ -122,7 +122,7 @@
     <p class="folha-legenda">
         Horas em h:mm (no Excel vão como horas.minutos: 6:20 = 6,20). Valores em R$. No vale-transporte, informe
         <strong>6%</strong> ou o valor creditado, o que for menor.
-        {% if fechamento.aberto %}Cada célula é salva ao sair dela. <span class="folha-legenda__editada">Em destaque</span>:
+        {% if fechamento.aberto %}{% if usuario_atual.eh_dp_ou_rh %}O que você mudar só vale depois de <strong>Salvar alterações</strong>.{% endif %} <span class="folha-legenda__editada">Em destaque</span>:
         valor do ponto ou da regra de prêmios ajustado à mão, que o recálculo não altera (passe o mouse para ver o automático).{% endif %}
     </p>
 
@@ -133,7 +133,15 @@
     <form id="form-remover-linha" method="post">{% csrf_token %}</form>
     {% endif %}
 
-    <div class="grade-folha" id="grade-folha" data-csrf="{{ csrf_token }}">
+    {% if fechamento.aberto %}
+    {# As mudanças da grade vão todas de uma vez (static/js/folha.js): as do DP/RH valem na hora, as do gestor esperam o RH. #}
+    <div class="folha-envio" id="folha-envio" data-envio="{% if usuario_atual.eh_dp_ou_rh %}salvar{% else %}enviar{% endif %}">
+        <span class="folha-envio__texto" data-envio-texto role="status">Nenhuma alteração para {% if usuario_atual.eh_dp_ou_rh %}salvar{% else %}enviar{% endif %}.</span>
+        <button type="button" class="btn-outline btn-sm" data-envio-cancelar disabled>{% icon 'x' %} Cancelar alterações</button>
+        <button type="button" class="btn-primario btn-sm" data-envio-enviar disabled>{% icon 'check-circle' %} {% if usuario_atual.eh_dp_ou_rh %}Salvar alterações{% else %}Enviar ao RH{% endif %}</button>
+    </div>
+    {% endif %}
+    <div class="grade-folha" id="grade-folha" data-csrf="{{ csrf_token }}" data-rascunho="folha-{{ fechamento.id }}-{{ request.user.id }}">
         <table class="tabela-compacta">
             <thead>
                 <tr>

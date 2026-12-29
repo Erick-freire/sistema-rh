@@ -196,6 +196,21 @@ class FolhaDoGestorTests(BaseAprovacao):
         # Aprovada não vira valor do RH: o gestor pode pedir outra mudança.
         self.assertEqual(self._salvar(self.gil, '180,00').status_code, 200)
 
+    def test_gestor_envia_e_rh_dp_salva_so_com_o_mes_aberto(self):
+        url = reverse('folha:detalhe', args=[self.fechamento.id])
+        casos = [(self.gil, 'aberto', 'enviar'), (self.rh, 'aberto', 'salvar'), (self.dp, 'aberto', 'salvar')]
+        casos += [(user, 'fechado', None) for user in (self.gil, self.rh, self.dp)]
+        for user, status, modo in casos:
+            with self.subTest(papel=user.usuario.papel, status=status):
+                Fechamento.objects.filter(id=self.fechamento.id).update(status=status)
+                self.client.force_login(user)
+                resposta = self.client.get(url)
+                if modo:
+                    self.assertContains(resposta, f'data-envio="{modo}"')
+                    self.assertContains(resposta, 'data-envio-cancelar')
+                else:
+                    self.assertNotContains(resposta, 'id="folha-envio"')
+
     def test_rejeitada_nao_muda_nada_e_exige_motivo(self):
         self._salvar(self.gil, '150,00')
         alteracao = self._pendente()
