@@ -246,3 +246,8 @@ VAPID_CONTATO = config('VAPID_CONTATO', default='mailto:tisuporte@sotrigo.com.br
 # O envio sai numa thread separada para a tela não esperar o Google/Apple
 # responderem. Os testes desligam para conferir o envio na hora.
 PUSH_EM_SEGUNDO_PLANO = True
+
+# TEMPORÁRIO (30/12/2026): botão "Compensar com extras" do espelho, que usa horas
+# extras do mês para cobrir Dia Falta. False = o botão some, e o que já foi lançado
+# continua valendo. Ver ponto/compensar_extras.py.
+COMPENSAR_COM_EXTRAS = config('COMPENSAR_COM_EXTRAS', default=True, cast=bool)

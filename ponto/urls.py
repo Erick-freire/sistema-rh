@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import compensar_extras, views
 
 app_name = 'ponto'
 
@@ -32,6 +32,9 @@ urlpatterns = [
     path('calculo/ajuste/<int:ajuste_id>/excluir/', views.excluir_ajuste_view, name='excluir_ajuste'),
     path('calculo/<int:funcionario_id>/troca-de-dia/', views.lancar_troca_de_dia_view, name='lancar_troca_de_dia'),
     path('trocas-de-dia/<int:troca_id>/excluir/', views.excluir_troca_de_dia_view, name='excluir_troca_de_dia'),
+    # TEMPORÁRIO (30/12/2026), ver compensar_extras.py
+    path('calculo/<int:funcionario_id>/compensar-com-extras/', compensar_extras.lancar_compensacao_extras_view, name='lancar_compensacao_extras'),
+    path('compensar-com-extras/<int:compensacao_id>/excluir/', compensar_extras.excluir_compensacao_extras_view, name='excluir_compensacao_extras'),
 
     path('feriados/', views.listar_feriados_view, name='listar_feriados'),
     path('feriados/novo/', views.cadastrar_feriado_view, name='cadastrar_feriado'),

@@ -185,6 +185,7 @@ document.addEventListener('DOMContentLoaded', function () {
         <span class="card__title">Compensações combinadas no período</span>
     </div>
     {% include 'ponto/_trocas_de_dia.html' %}
+    {% include 'ponto/_compensar_com_extras.html' %}
 </div>
 {% endif %}
 
@@ -209,7 +210,7 @@ document.addEventListener('DOMContentLoaded', function () {
             <div class="totais-grid__valor totais-grid__valor--alerta">{{ resultado.totais.falta_segundos|horas }}</div>
             {% if valores %}<div class="totais-grid__rotulo">{{ valores.falta|moeda }}</div>{% endif %}
         </div>
-        <div class="totais-grid__tile" title="Dia de trabalho sem nenhuma batida: desconta o dia e o DSR, e as horas extras não são usadas para cobri-lo. Falta compensada em outro dia não conta aqui.">
+        <div class="totais-grid__tile" title="Dia de trabalho sem nenhuma batida: desconta o dia e o DSR, e as horas extras não são usadas para cobri-lo. Falta compensada em outro dia ou com extras não conta aqui.">
             <div class="totais-grid__rotulo">Dias falta</div>
             <div class="totais-grid__valor {% if resultado.totais.dias_falta %}totais-grid__valor--alerta{% endif %}">{{ resultado.totais.dias_falta }}</div>
             {% if valores %}<div class="totais-grid__rotulo">{{ valores.dias_falta|moeda }}</div>{% endif %}
@@ -302,11 +303,12 @@ document.addEventListener('DOMContentLoaded', function () {
             <tbody>
                 {% for dia in resultado.dias %}
                 <tr {% if dia.sem_jornada %}style="background-color: var(--color-error-bg);"{% elif dia.folga %}style="background-color: var(--color-neutral-bg);"{% elif dia.marcacao_impar %}style="background-color: var(--color-pending-bg);"{% endif %}
-                    title="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.abono_parcial_segundos %}Atestado de comparecimento: {{ dia.abono_parcial_segundos|horas }} abonadas{% elif dia.abono_horas_segundos %}Horas abonadas: {{ dia.abono_horas_segundos|horas }} ({{ dia.abono_horas_motivo }}){% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
+                    title="{% if dia.ferias %}Férias{% elif dia.justificativa %}{{ dia.justificativa.rotulo }}{% elif dia.atestado %}Atestado{% elif dia.sem_jornada %}Sem jornada cadastrada{% elif dia.feriado %}Feriado{% elif dia.folga %}Folga{% elif dia.dia_falta %}Dia falta{% elif dia.abono_parcial_segundos %}Atestado de comparecimento: {{ dia.abono_parcial_segundos|horas }} abonadas{% elif dia.abono_horas_segundos %}Horas abonadas: {{ dia.abono_horas_segundos|horas }} ({{ dia.abono_horas_motivo }}){% elif dia.troca %}Combinado: compensa em {{ dia.troca.data_compensacao|date:'d/m/Y' }}{% elif dia.compensacao_extras %}Falta compensada com horas extras{% elif dia.marcacao_impar %}Marcação ímpar{% else %}Normal{% endif %}">
                     <td>
                         {{ dia.data|date:'d/m' }} - {{ dia.data|date:'D' }}
                         {% if dia.abono_horas_segundos %}<br><span class="espelho-ajuda" title="{{ dia.abono_horas_motivo }}">Abono: {{ dia.abono_horas_segundos|horas }}</span>{% endif %}
                         {% if dia.troca %}<br><span class="espelho-ajuda">Compensa em {{ dia.troca.data_compensacao|date:'d/m' }}</span>{% endif %}
+                        {% if dia.compensacao_extras %}<br><span class="espelho-ajuda" title="Horas extras do mês direcionadas para cobrir esta falta.">Compensado com extras: {{ dia.compensacao_extras.segundos|horas }}</span>{% endif %}
                         {% for c in dia.compensa %}<br><span class="espelho-ajuda" title="Horas deste dia usadas para pagar a falta ou o atraso combinado (não entram como extra).">Paga horas de {{ c.troca.data_falta|date:'d/m' }}: {{ c.segundos|horas }}</span>{% endfor %}
                     </td>
                     {% for celula in dia.celulas %}
@@ -326,7 +328,7 @@ document.addEventListener('DOMContentLoaded', function () {
                             {% endwith %}
                             {% if celula.pendente %}<span class="valor-pendente" title="Alteração do gestor aguardando o RH">→ {{ celula.pendente.valor_novo }}</span>{% endif %}
                             {% if forloop.last and dia.batidas_a_mais %}
-                            <div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Batida do relógio: corrija pelo lápis. Lançamento manual: exclua pela lixeira.">
+                            <div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Batida do relógio: corrija pelo lápis. Lançamento manual: exclua pela lixeira.{% if not depende_do_rh %} Para trazer uma delas para as caixas, digite o horário dela na caixa.{% endif %}">
                                 a mais:{% for extra in dia.batidas_a_mais %}
                                 <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if pode_alterar and not dia.mes_fechado and extra.ajuste_id not in ajustes_do_rh %}{% if extra.ajuste_id %}<button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_ajuste' extra.ajuste_id %}" class="ajuste-excluir" title="Excluir este lançamento" aria-label="Excluir o lançamento das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir o lançamento manual das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir lançamento">{% icon 'trash' %}</button>{% else %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' funcionario.id dia.data|date:'Y-m-d' %}?tipo=saida{% if extra.marcacao_id %}&marcacao_original={{ extra.marcacao_id }}{% endif %}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a>{% endif %}{% endif %}</span>{% endfor %}
                             </div>

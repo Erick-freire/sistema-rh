@@ -1,0 +1,192 @@
+{% comment %}
+"Compensar com extras" (TEMPORÁRIO, 30/12/2026): horas extras do mês direcionadas
+para cobrir Dias Falta. Espera `compensar_extras` (compensar_extras.contexto_do_espelho)
+e `funcionario`.
+{% endcomment %}
+{% load ponto_extras %}
+{% if compensar_extras.lancadas %}
+    <p style="font-size: 0.88rem; font-weight: 600; margin: 18px 0 6px;">Faltas compensadas com horas extras</p>
+    <ul style="font-size: 0.88rem; padding-left: 18px; margin-bottom: 14px;">
+        {% for item in compensar_extras.lancadas %}
+        {% with c=item.compensacao %}
+        <li>
+            <strong>{{ c.data_falta|date:"d/m/Y" }}</strong>:
+            {% if item.valendo %}{{ item.segundos|horas }} de extras direcionadas{% if item.restante_segundos %},
+                <span style="color: var(--color-error);">{{ item.restante_segundos|horas }} descontadas em horas</span>{% endif %}.
+            {% else %}sem efeito: o dia não é mais Dia falta, e as horas continuam como extras.{% endif %}
+            {% if c.lancado_por %}<span style="color: var(--color-text-muted);">· lançada por {{ c.lancado_por.usuario.funcionario.nome|default:c.lancado_por.username }}</span>{% endif %}
+            {% if compensar_extras.pode_excluir and not item.mes_fechado %}
+            <form method="post" action="{% url 'ponto:excluir_compensacao_extras' c.id %}" style="display: inline;">
+                {% csrf_token %}
+                <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+                <button type="submit" class="btn-outline btn-sm"
+                        data-confirmar="Excluir a compensação de {{ c.data_falta|date:'d/m/Y' }}? O dia volta ao cálculo normal e as horas voltam a ser pagas como extras."
+                        data-confirmar-titulo="Excluir compensação">Excluir</button>
+            </form>
+            {% endif %}
+        </li>
+        {% endwith %}
+        {% endfor %}
+    </ul>
+    {% if resultado.totais.compensacao_sem_saldo_segundos %}
+    <p class="espelho-ajuda" style="color: var(--color-error);">
+        As extras deste período não cobrem {{ resultado.totais.compensacao_sem_saldo_segundos|horas }} do que foi direcionado, e essas horas
+        entram em Falta/atraso a descontar. Se o período não for o mês inteiro, calcule do primeiro ao último dia para conferir.
+    </p>
+    {% endif %}
+{% endif %}
+
+{% if compensar_extras.pode_lancar %}
+<button type="button" class="btn-outline btn-sm" style="margin-top: 10px;" data-toggle-alvo="form-compensar-extras" data-texto-alternativo="Cancelar">Compensar com extras</button>
+
+<div id="form-compensar-extras" style="{% if not compensar_extras.aberto %}display: none; {% endif %}margin-top: 14px;">
+    {% if compensar_extras.meses %}
+    <form method="post" action="{% url 'ponto:lancar_compensacao_extras' funcionario.id %}" data-compensar-extras>
+        {% csrf_token %}
+        <input type="hidden" name="proxima" value="{{ request.get_full_path }}">
+        {% for mes in compensar_extras.meses %}
+        <div data-mes data-extra50="{{ mes.extra_50|stringformat:"d" }}" data-extra100="{{ mes.extra_100|stringformat:"d" }}" style="margin-bottom: 18px;">
+            <p style="font-size: 0.88rem; font-weight: 600; margin: 10px 0 6px;">Horas extras de {{ mes.rotulo }}</p>
+            <div class="totais-grid">
+                <div class="totais-grid__tile">
+                    <div class="totais-grid__rotulo">Extra 50% (usada primeiro)</div>
+                    <div class="totais-grid__valor" data-resta="50">{{ mes.extra_50_texto }}</div>
+                    <div class="totais-grid__rotulo">de {{ mes.extra_50_texto }}</div>
+                </div>
+                <div class="totais-grid__tile">
+                    <div class="totais-grid__rotulo">Extra 100% (depois da 50%)</div>
+                    <div class="totais-grid__valor" data-resta="100">{{ mes.extra_100_texto }}</div>
+                    <div class="totais-grid__rotulo">de {{ mes.extra_100_texto }}</div>
+                </div>
+                <div class="totais-grid__tile">
+                    <div class="totais-grid__rotulo">Total disponível</div>
+                    <div class="totais-grid__valor" data-resta="total">{{ mes.total_texto }}</div>
+                    <div class="totais-grid__rotulo">de {{ mes.total_texto }}</div>
+                </div>
+            </div>
+            <p class="espelho-ajuda" data-aviso style="color: var(--color-error); margin: 8px 0;"{% if mes.tem_saldo %} hidden{% endif %}>Sem horas extras para usar neste mês.</p>
+            <div class="table-responsive" style="max-height: 340px; overflow-y: auto; margin-top: 10px;">
+                <table class="tabela-compacta">
+                    <thead>
+                        <tr><th>Dia falta</th><th>Faltaram</th><th>Horas a compensar</th><th>Descontadas em horas</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for falta in mes.faltas %}
+                        <tr data-falta="{{ falta.minutos|stringformat:"d" }}">
+                            <td>
+                                <label style="display: inline-flex; align-items: center; gap: 8px; margin: 0; cursor: pointer;">
+                                    <input type="checkbox" style="width: auto; margin: 0;"{% if falta.valor %} checked{% endif %}>
+                                    {{ falta.data|date:"d/m/Y" }} - {{ falta.data|date:"D" }}
+                                </label>
+                            </td>
+                            <td>{{ falta.falta }}</td>
+                            <td>
+                                <input type="text" class="batida-input" name="{{ falta.campo }}" value="{{ falta.valor }}" placeholder="H:MM"
+                                       inputmode="numeric" maxlength="5" autocomplete="off" aria-label="Horas a compensar em {{ falta.data|date:'d/m/Y' }}">
+                            </td>
+                            <td data-desconto>—</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endfor %}
+        <button type="submit" class="btn-outline btn-sm" data-salvar
+                data-confirmar="Usar as horas extras informadas para cobrir as faltas de {{ funcionario.nome }}? Elas deixam de ser pagas como extras."
+                data-confirmar-titulo="Compensar com extras">Salvar compensações</button>
+    </form>
+    <p style="font-size: 0.78rem; color: var(--color-text-muted); margin-top: 8px;">
+        Marque os dias que quer compensar: as horas entram sozinhas, até onde o saldo der, e podem ser mudadas. Valem as extras do mesmo
+        mês até ontem, já sem os atrasos. O dia deixa de ser Dia falta: não desconta o DSR e mantém a assiduidade e o vale-alimentação
+        (para retirar, ajuste na folha). As horas que faltarem para completar o dia são descontadas em horas.
+        Dia com "Compensar em outro dia" não aparece na lista: exclua aquela compensação antes.
+    </p>
+    <script>
+    // Saldo ao vivo: gasta primeiro as extras de 50%, depois as de 100%. Quem valida é o servidor.
+    (function () {
+        var form = document.querySelector('[data-compensar-extras]');
+        var salvar = form.querySelector('[data-salvar]');
+
+        function texto(minutos) {
+            return Math.floor(minutos / 60) + ':' + String(minutos % 60).padStart(2, '0');
+        }
+        // As mesmas regras de `folha.colunas.ler_horas`; null = não entendeu.
+        function ler(valor) {
+            var partes = /^(\d+)(?:([:.,])(\d{1,2}))?$/.exec(valor.trim());
+            if (!partes) return null;
+            var resto = partes[3] || '0';
+            if (partes[2] && partes[2] !== ':' && resto.length === 1) resto += '0';
+            return Number(resto) > 59 ? null : Number(partes[1]) * 60 + Number(resto);
+        }
+        function dados(linha) {
+            var marca = linha.querySelector('input[type="checkbox"]');
+            var campo = linha.querySelector('input[type="text"]');
+            return {marca: marca, campo: campo, falta: Number(linha.dataset.falta), minutos: marca.checked ? ler(campo.value) : 0};
+        }
+
+        function atualizar() {
+            var marcados = 0, erro = false;
+            form.querySelectorAll('[data-mes]').forEach(function (mes) {
+                var extra50 = Number(mes.dataset.extra50), extra100 = Number(mes.dataset.extra100);
+                var linhas = Array.from(mes.querySelectorAll('[data-falta]'));
+                var usado = 0, avisos = [];
+                linhas.forEach(function (linha) {
+                    var dia = dados(linha);
+                    dia.campo.disabled = !dia.marca.checked;  // desligado não é enviado
+                    var desconto = linha.querySelector('[data-desconto]');
+                    desconto.textContent = '—';
+                    if (!dia.marca.checked) return;
+                    marcados += 1;
+                    if (!dia.minutos) { avisos.push('Informe as horas dos dias marcados, por exemplo 8:00.'); return; }
+                    if (dia.minutos > dia.falta) avisos.push('Há dia com mais horas do que faltaram nele.');
+                    usado += dia.minutos;
+                    desconto.textContent = texto(Math.max(0, dia.falta - dia.minutos));
+                });
+                var resta = extra50 + extra100 - usado;
+                if (resta < 0) avisos.push('Passou ' + texto(-resta) + ' do saldo de extras.');
+                erro = erro || avisos.length > 0;
+                if (resta <= 0 && !avisos.length) {
+                    avisos.push(usado ? 'Saldo de extras esgotado.' : 'Sem horas extras para usar neste mês.');
+                }
+                mes.querySelector('[data-resta="50"]').textContent = texto(Math.max(0, extra50 - usado));
+                mes.querySelector('[data-resta="100"]').textContent = texto(Math.max(0, extra100 - Math.max(0, usado - extra50)));
+                mes.querySelector('[data-resta="total"]').textContent = texto(Math.max(0, resta));
+                var aviso = mes.querySelector('[data-aviso]');
+                aviso.hidden = !avisos.length;
+                aviso.textContent = avisos.filter(function (a, i) { return avisos.indexOf(a) === i; }).join(' ');
+                linhas.forEach(function (linha) {
+                    var marca = linha.querySelector('input[type="checkbox"]');
+                    marca.disabled = !marca.checked && resta <= 0;
+                });
+            });
+            salvar.disabled = !marcados || erro;
+        }
+
+        form.addEventListener('change', function (evento) {
+            if (evento.target.type !== 'checkbox') return;
+            var linha = evento.target.closest('[data-falta]');
+            var mes = linha.closest('[data-mes]');
+            var dia = dados(linha);
+            if (!dia.marca.checked) {
+                dia.campo.value = '';
+            } else {
+                var resta = Number(mes.dataset.extra50) + Number(mes.dataset.extra100);
+                mes.querySelectorAll('[data-falta]').forEach(function (outra) {
+                    if (outra !== linha) resta -= dados(outra).minutos || 0;
+                });
+                dia.campo.value = texto(Math.max(0, Math.min(dia.falta, resta)));
+            }
+            atualizar();
+        });
+        form.addEventListener('input', function (evento) {
+            if (evento.target.type === 'text') atualizar();
+        });
+        atualizar();
+    })();
+    </script>
+    {% else %}
+    <p style="font-size: 0.88rem; color: var(--color-text-muted);">Nenhum Dia falta para compensar neste período (ou a folha do mês já foi fechada).</p>
+    {% endif %}
+</div>
+{% endif %}

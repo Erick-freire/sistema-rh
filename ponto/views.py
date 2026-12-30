@@ -25,7 +25,7 @@ from folha import aprovacao
 from folha.models import AlteracaoGestor, competencias_fechadas
 from folha.services import recalcular_ao_abrir
 
-from . import edicao_espelho, espelho_pdf, miniatura_horario, services
+from . import compensar_extras, edicao_espelho, espelho_pdf, miniatura_horario, services
 from .calculos import _Evento, MAX_PARES_EXIBIDOS, calcular_periodo, situacao_do_dia, valores_do_periodo
 from .forms import (
     AjustarMarcacaoForm, DIAS_SEMANA_INICIAIS, EquipamentoForm, ExportarEspelhoForm, FeriadoForm,
@@ -628,6 +628,9 @@ def listar_calculo_view(request):
         'atestado_form': AtestadoForm(auto_id='atestado_%s', funcionario=funcionario),  # a jornada também tem `data_inicio`
         'abono_form': AbonoHorasForm(auto_id='abono_%s'),
         'troca_form': TrocaDeDiaForm(auto_id='troca_%s'),
+        'compensar_extras': resultado and compensar_extras.contexto_do_espelho(
+            request, funcionario, resultado, meses_fechados,
+        ),
         'numeros_dos_pares': numeros_dos_pares,
         'pode_alterar': bool(funcionario) and usuario.pode_alterar_ponto_e_folha_de(funcionario),
         'motivo_padrao': edicao_espelho.MOTIVO_PADRAO,
@@ -673,8 +676,8 @@ def salvar_espelho_view(request, funcionario_id):
     if bloqueio:
         return bloqueio
 
-    operacoes, erros = edicao_espelho.conferir_batidas(funcionario, request.POST)
     para_gestor = aprovacao.precisa_do_rh(request.user)
+    operacoes, erros = edicao_espelho.conferir_batidas(funcionario, request.POST, traz_a_mais=not para_gestor)
     if para_gestor and not erros:
         erros = aprovacao.erros_de_batida_do_rh(funcionario, operacoes)
     if not erros:
@@ -791,7 +794,7 @@ def _salvar_batidas_de_varios(request, permitidos, chave_digitados):
     conferidos = []
     for funcionario in pessoas:
         operacoes, erros_da_pessoa = edicao_espelho.conferir_batidas(
-            funcionario, request.POST, edicao_espelho.prefixo_do_funcionario(funcionario),
+            funcionario, request.POST, edicao_espelho.prefixo_do_funcionario(funcionario), traz_a_mais=not para_gestor,
         )
         if para_gestor:
             erros_da_pessoa = erros_da_pessoa + aprovacao.erros_de_batida_do_rh(funcionario, operacoes)
@@ -871,7 +874,10 @@ def _espelho_de_varios_no_dia(request, pessoas, dia, chave_digitados):
                 not mes_fechado and bool(resultado_dia['segundos_esperados']) and not resultado_dia['atestado']
                 and not resultado_dia['justificativa']
             ),
-            'pode_trocar': bool(resultado_dia['segundos_esperados']) and not resultado_dia['troca'],
+            'pode_trocar': (
+                bool(resultado_dia['segundos_esperados']) and not resultado_dia['troca']
+                and not resultado_dia['compensacao_extras']
+            ),
             'pode_alterar': funcionario.id in alteraveis,
             'celulas': edicao_espelho.celulas_do_dia(
                 resultado_dia, digitados, edicao_espelho.prefixo_do_funcionario(funcionario),

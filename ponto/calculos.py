@@ -33,6 +33,8 @@ Regras (confirmadas com o usuário):
   não é Dia Falta (sem desconto do dia e do DSR, mantém a assiduidade); as
   horas dela são pagas só pelas extras do dia combinado (sempre no mesmo mês
   da falta), e o que sobrar é descontado em horas. Ver `_aplicar_trocas_de_dia`.
+- TEMPORÁRIO, "Compensar com extras" (`CompensacaoComExtras`, lançada pelo DP/RH):
+  a exceção ao Dia Falta acima, só nos dias lançados. Ver `ponto/compensar_extras.py`.
 - Hora noturna (decisão do DP em 30/10/2026, igual ao Secullum): esperado,
   normais, saldo, faltas, extras e as horas noturnas do dia são todos no
   relógio, sem a redução da hora de 52min30s. A redução só aparece no total do
@@ -67,7 +69,7 @@ from typing import Optional
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import AjustePonto, Feriado, FuncionarioJornada, MarcacaoRelogio, TrocaDeDia
+from .models import AjustePonto, CompensacaoComExtras, Feriado, FuncionarioJornada, MarcacaoRelogio, TrocaDeDia
 from .turnos import agrupar_batidas_em_turnos, em_hora_noturna, segundos_noturnos, turno_previsto_do_dia
 from .utils import intervalo_do_dia
 
@@ -398,6 +400,14 @@ def _eventos_por_data(funcionario, data_inicio, data_fim, info=None):
         )
     )
     ids_corrigidos = {a.marcacao_original_id for a in ajustes if a.marcacao_original_id}
+    ids_corrigidos.update(
+        AjustePonto.marcacoes_absorvidas.through.objects
+        .filter(
+            ajusteponto__funcionario=funcionario, ajusteponto__status='aprovado',
+            marcacaorelogio__momento__gte=inicio_busca, marcacaorelogio__momento__lt=fim_busca,
+        )
+        .values_list('marcacaorelogio_id', flat=True)
+    )
 
     reais = (
         MarcacaoRelogio.objects
@@ -593,6 +603,8 @@ def _dias_do_periodo(funcionario, data_inicio, data_fim):
         dia['troca'] = None
         dia['compensa'] = []
         dia['segundos_usados_em_troca'] = 0
+        # Preenchido por `_aplicar_compensacoes_com_extras`.
+        dia['compensacao_extras'] = None
     return dias
 
 
@@ -674,9 +686,39 @@ def _aplicar_trocas_de_dia(funcionario, dias, data_inicio, data_fim):
     return falta_direta, resumo
 
 
+def pode_compensar_com_extras(dia):
+    """Só o Dia Falta comum: a suspensão também é Dia Falta, mas continua sem pagamento."""
+    return dia['dia_falta'] and dia['justificativa'] is None
+
+
+def _aplicar_compensacoes_com_extras(funcionario, dias, data_inicio, data_fim):
+    """
+    TEMPORÁRIO (ver `ponto/compensar_extras.py`). Tira do Dia Falta os dias com
+    horas extras direcionadas e devolve o resumo de cada lançamento: `segundos`
+    saem das extras do período e `restante_segundos` é descontado em horas.
+    """
+    por_data = {dia['data']: dia for dia in dias}
+    resumo = []
+    for compensacao in CompensacaoComExtras.objects.filter(
+        funcionario=funcionario, data_falta__gte=data_inicio, data_falta__lte=data_fim,
+    ).select_related('lancado_por__usuario__funcionario').order_by('data_falta'):
+        dia = por_data[compensacao.data_falta]
+        item = {'compensacao': compensacao, 'valendo': False, 'segundos': 0, 'restante_segundos': 0}
+        if pode_compensar_com_extras(dia):
+            falta = max(0, -dia['saldo_segundos'])
+            item['valendo'] = True
+            item['segundos'] = min(compensacao.minutos * 60, falta)
+            item['restante_segundos'] = falta - item['segundos']
+            dia['dia_falta'] = False
+            dia['compensacao_extras'] = item
+        resumo.append(item)
+    return resumo
+
+
 def calcular_periodo(funcionario, data_inicio, data_fim):
     dias = _dias_do_periodo(funcionario, data_inicio, data_fim)
     falta_troca, trocas = _aplicar_trocas_de_dia(funcionario, dias, data_inicio, data_fim)
+    compensacoes_extras = _aplicar_compensacoes_com_extras(funcionario, dias, data_inicio, data_fim)
 
     # Sempre os 3 pares do horário (Ent.1..Saí.3), mesmo em dia sem batida.
     pares_no_periodo = MAX_PARES_EXIBIDOS
@@ -694,8 +736,13 @@ def calcular_periodo(funcionario, data_inicio, data_fim):
     # Dia Falta fica fora da compensação: é descontado como dia, não como horas.
     # O dia da troca também: só as horas do dia combinado pagam por ele.
     deficit = -sum(
-        d['saldo_segundos'] for d in dias if d['saldo_segundos'] < 0 and not d['dia_falta'] and not d['troca']
+        d['saldo_segundos'] for d in dias
+        if d['saldo_segundos'] < 0 and not d['dia_falta'] and not d['troca'] and not d['compensacao_extras']
     )
+    # "Compensar com extras": só as horas direcionadas ao dia consomem as extras; o resto dele é falta em horas.
+    direcionado = sum(item['segundos'] for item in compensacoes_extras)
+    falta_nao_direcionada = sum(item['restante_segundos'] for item in compensacoes_extras)
+    deficit += direcionado
 
     consumo_50 = min(deficit, superavit_50)
     deficit_restante = deficit - consumo_50
@@ -707,10 +754,13 @@ def calcular_periodo(funcionario, data_inicio, data_fim):
     totais = {
         'extra_50_segundos': superavit_50 - consumo_50,
         'extra_100_segundos': superavit_100 - consumo_100,
-        'falta_segundos': deficit_restante - consumo_100 + falta_troca,
+        'falta_segundos': deficit_restante - consumo_100 + falta_troca + falta_nao_direcionada,
         # Parte de `falta_segundos`: o que as trocas de dia não cobriram.
         'falta_troca_segundos': falta_troca,
         'trocas_de_dia': trocas,
+        'compensacoes_com_extras': compensacoes_extras,
+        # Direcionado acima das extras que existem no período (ex.: batida corrigida depois).
+        'compensacao_sem_saldo_segundos': max(0, direcionado - superavit_50 - superavit_100),
         'noturno_segundos': noturno_segundos,
         # Na hora de 52min30s: base do adicional noturno em R$ e da coluna da folha.
         'noturno_convertido_segundos': em_hora_noturna(noturno_segundos),
@@ -796,6 +846,8 @@ def situacao_do_dia(dia, hoje):
     elif dia.get('troca'):
         # Falta ou atraso combinado com o gestor: não é pendência de correção.
         return f"Compensa em {dia['troca'].data_compensacao:%d/%m}", 'inativo', False
+    elif dia.get('compensacao_extras'):
+        return 'Compensado com extras', 'inativo', False
     elif dia.get('abono_horas_segundos') and not dia['marcacoes'] and not dia['segundos_esperados']:
         return 'Horas abonadas', 'inativo', False
     elif dia['segundos_trabalhados'] == 0:

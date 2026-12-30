@@ -229,6 +229,9 @@ class AjustePonto(models.Model):
         related_name='ajustes',
         help_text='Preencha só ao corrigir uma batida que o relógio já registrou errada. Deixe em branco para lançar uma batida que faltou.',
     )
+    # Além da `marcacao_original`: batidas que estavam em "a mais" no espelho e o RH
+    # trouxe para esta caixa. Também saem da conta enquanto o ajuste valer.
+    marcacoes_absorvidas = models.ManyToManyField(MarcacaoRelogio, blank=True, related_name='+')
     motivo = models.TextField()
     usuario = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -265,6 +268,13 @@ class AjustePonto(models.Model):
 
     def __str__(self):
         return f'{self.funcionario.nome} - {self.data} {self.get_tipo_evento_display()} {self.horario_ajustado}'
+
+    @classmethod
+    def alguma_corrigida(cls, marcacoes):
+        """Se alguma destas batidas do relógio (ids) já saiu da conta por um ajuste que está valendo."""
+        return cls.objects.filter(status='aprovado').filter(
+            models.Q(marcacao_original__in=marcacoes) | models.Q(marcacoes_absorvidas__in=marcacoes),
+        ).exists()
 
     @classmethod
     def para_analisar(cls, usuario):
@@ -483,3 +493,29 @@ class TrocaDeDia(models.Model):
             f'A folha de {meses} já foi fechada. Para lançar ou excluir esta compensação, '
             'o RH precisa reabrir o fechamento antes (depois, recalcule o ponto da pessoa).'
         )
+
+
+class CompensacaoComExtras(models.Model):
+    """
+    TEMPORÁRIO (30/12/2026, ver `ponto/compensar_extras.py`): horas extras do mês que
+    o DP/RH direcionou para cobrir um Dia Falta. O dia deixa de ser Dia Falta (sem
+    DSR, mantém assiduidade e V.A) e o que os `minutos` não cobrirem é descontado em
+    horas. Só vale enquanto o dia for Dia Falta: se depois entrar batida ou atestado,
+    fica sem efeito. Ver `calculos._aplicar_compensacoes_com_extras`.
+    """
+    funcionario = models.ForeignKey(Funcionario, on_delete=models.CASCADE, related_name='compensacoes_com_extras')
+    data_falta = models.DateField()
+    minutos = models.PositiveIntegerField()
+    lancado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-data_falta']
+        constraints = [
+            models.UniqueConstraint(fields=['funcionario', 'data_falta'], name='uma_compensacao_extras_por_dia'),
+        ]
+
+    def __str__(self):
+        return f'{self.funcionario.nome}: falta {self.data_falta:%d/%m/%Y}, {self.minutos} min de extras'

@@ -166,7 +166,11 @@ def salvar_batidas(user, funcionario, operacoes, motivo=''):
         for operacao in operacoes:
             registrar_batida(user, funcionario, operacao, motivo)
         return
-    superar(funcionario, [edicao_espelho.chave_da_caixa(o.evento, o.dia, o.indice) for o in operacoes], user)
+    superar(
+        funcionario,
+        [edicao_espelho.chave_da_caixa(evento, o.dia, o.indice) for o in operacoes for evento in (o.evento, *o.absorvidas)],
+        user,
+    )
     edicao_espelho.gravar_batidas(funcionario, operacoes, user, motivo)
 
 
@@ -229,7 +233,7 @@ def _aplicar_batida(alteracao, user):
         evento = _Evento(momento=None, manual=True, ajuste_id=ajustes[0])
     elif dados['marcacao_id']:
         marcacoes = [dados['marcacao_id']]
-        corrigida = AjustePonto.objects.filter(marcacao_original_id=marcacoes[0], status='aprovado').exists()
+        corrigida = AjustePonto.alguma_corrigida(marcacoes)
         if corrigida or not MarcacaoRelogio.objects.filter(id=marcacoes[0], funcionario=funcionario).exists():
             raise NaoAplicavel(mudou)
         evento = _Evento(momento=None, manual=False, marcacao_id=marcacoes[0])

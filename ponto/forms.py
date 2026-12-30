@@ -10,7 +10,7 @@ from funcionarios.models import Funcionario, Setor
 from .calculos import calcular_periodo
 from .espelho_pdf import funcionarios_do_setor, funcionarios_que_batem_ponto
 from .models import (
-    AjustePonto, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia, MarcacaoRelogio, TrocaDeDia,
+    AjustePonto, CompensacaoComExtras, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia, MarcacaoRelogio, TrocaDeDia,
 )
 from .turnos import DURACAO_MAXIMA_TURNO, duracao_do_turno
 from .utils import intervalo_do_dia
@@ -285,6 +285,10 @@ class TrocaDeDiaForm(forms.ModelForm):
         if TrocaDeDia.objects.filter(funcionario=self.funcionario, data_falta=data_falta).exists():
             raise forms.ValidationError(
                 f'Já existe uma compensação combinada para {data_falta:%d/%m/%Y}. Exclua a anterior para lançar outra.'
+            )
+        if CompensacaoComExtras.objects.filter(funcionario=self.funcionario, data_falta=data_falta).exists():
+            raise forms.ValidationError(
+                f'{data_falta:%d/%m/%Y} já foi compensado com horas extras. O RH precisa excluir essa compensação antes.'
             )
         bloqueio = TrocaDeDia(data_falta=data_falta, data_compensacao=data_compensacao).bloqueio_por_fechamento()
         if bloqueio:

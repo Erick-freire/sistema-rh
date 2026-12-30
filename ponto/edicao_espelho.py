@@ -28,6 +28,12 @@ já tem uma batida valendo (`ja_existe_batida`). Vale também para o lápis e pa
 a aprovação de pedido do colaborador. Ajuste manual que ficou em "a mais" (além
 do 3º par, sem caixa) é excluído pela lixeira (`remover_ajuste`).
 
+Exceção (30/12/2026, só RH/DP): digitar numa caixa o horário de uma batida que
+está em "a mais" no mesmo dia traz essa batida para a caixa. Ela passa a contar
+uma vez só, e a que estava na caixa sai da conta. Nada é apagado: a batida do
+relógio trazida fica em `AjustePonto.marcacoes_absorvidas` e o ajuste manual
+trazido fica "rejeitado" (substituído).
+
 No espelho do setor (um dia, várias pessoas) os nomes das caixas ganham o
 prefixo da pessoa (`prefixo_do_funcionario`), e todo mundo é conferido antes
 de gravar qualquer um (`conferir_batidas` + `gravar_batidas`).
@@ -61,6 +67,7 @@ class Operacao(NamedTuple):
     momento: object
     dia: object = None
     indice: Optional[int] = None
+    absorvidas: tuple = ()  # batidas de "a mais" com este mesmo horário, trazidas para a caixa
 
 
 CELULAS_POR_DIA = 2 * MAX_PARES_EXIBIDOS
@@ -170,7 +177,7 @@ def ja_existe_batida(funcionario, momento, ignorar_marcacoes=(), ignorar_ajustes
     return (
         bool(do_relogio)
         and not do_relogio & set(ignorar_marcacoes)
-        and not aprovados.filter(marcacao_original_id__in=do_relogio).exists()
+        and not AjustePonto.alguma_corrigida(do_relogio)
     )
 
 
@@ -181,6 +188,7 @@ def mensagem_horario_repetido(momento):
 
 def _erros_de_horario_repetido(funcionario, operacoes):
     substituidas = [operacao.evento for operacao in operacoes if operacao.evento is not None]
+    substituidas += [evento for operacao in operacoes for evento in operacao.absorvidas]
     marcacoes = {evento.marcacao_id for evento in substituidas if evento.marcacao_id}
     ajustes = {evento.ajuste_id for evento in substituidas if evento.ajuste_id}
     erros, novos = [], set()
@@ -192,6 +200,17 @@ def _erros_de_horario_repetido(funcionario, operacoes):
             erros.append(mensagem_horario_repetido(momento))
         novos.add(momento)
     return erros
+
+
+def _com_as_de_a_mais(dia, operacoes):
+    """As operações do dia, com as batidas de "a mais" que cada horário digitado traz para a caixa."""
+    return [
+        operacao._replace(absorvidas=tuple(
+            evento for evento in dia['batidas_a_mais']
+            if evento.momento.replace(second=0, microsecond=0) == operacao.momento
+        )) if operacao.acao == 'lancar' else operacao
+        for operacao in operacoes
+    ]
 
 
 def remover_ajuste(ajuste, usuario, observacao='Removido no espelho de ponto.'):
@@ -317,8 +336,12 @@ def _datas_do_formulario(dados):
     return datas
 
 
-def conferir_batidas(funcionario, dados, prefixo=''):
-    """(operações, erros) das caixas de `funcionario` no POST `dados`, sem gravar nada."""
+def conferir_batidas(funcionario, dados, prefixo='', traz_a_mais=False):
+    """
+    (operações, erros) das caixas de `funcionario` no POST `dados`, sem gravar nada.
+    `traz_a_mais` (RH/DP): horário igual ao de uma batida em "a mais" não é
+    repetido, traz a batida para a caixa.
+    """
     dados = _sem_prefixo(dados, prefixo)
     datas = _datas_do_formulario(dados)
     if not datas:
@@ -331,12 +354,16 @@ def conferir_batidas(funcionario, dados, prefixo=''):
         if dia['data'] in datas:
             erros_do_dia, operacoes_do_dia = _conferir_dia(dia, dados)
             erros += erros_do_dia
-            operacoes += operacoes_do_dia
+            operacoes += _com_as_de_a_mais(dia, operacoes_do_dia) if traz_a_mais else operacoes_do_dia
     bloqueio = bloqueio_de_mes_fechado(*{operacao.dia for operacao in operacoes})
     if bloqueio:
         erros.append(bloqueio)
     erros += _erros_de_horario_repetido(funcionario, operacoes)
     return operacoes, erros
+
+
+def _ajuste_para_trocar(funcionario, evento):
+    return AjustePonto.objects.select_for_update().get(id=evento.ajuste_id, funcionario=funcionario)
 
 
 def gravar_batidas(funcionario, operacoes, usuario, motivo='', aprovado_por=None):
@@ -347,25 +374,34 @@ def gravar_batidas(funcionario, operacoes, usuario, motivo='', aprovado_por=None
     analista = aprovado_por or usuario
     motivo = (motivo or '').strip() or MOTIVO_PADRAO
     agora = timezone.now()
-    for acao, evento, tipo, momento, *_ in operacoes:
+    for operacao in operacoes:
+        evento = operacao.evento
         marcacao_original_id = evento.marcacao_id if evento else None
-        if evento is not None and evento.ajuste_id:
-            antigo = AjustePonto.objects.select_for_update().get(id=evento.ajuste_id, funcionario=funcionario)
-            marcacao_original_id = antigo.marcacao_original_id
-            if acao == 'remover':
-                remover_ajuste(antigo, analista)
-            else:
-                remover_ajuste(
-                    antigo, analista,
-                    f'Substituído no espelho de ponto por {timezone.localtime(momento):%d/%m/%Y %H:%M}.',
-                )
-        if acao == 'lancar':
-            local = timezone.localtime(momento)
-            AjustePonto.objects.create(
-                funcionario=funcionario, data=local.date(), tipo_evento=tipo,
+        if operacao.acao == 'remover':
+            remover_ajuste(_ajuste_para_trocar(funcionario, evento), analista)
+        else:
+            local = timezone.localtime(operacao.momento)
+            substituido = f'Substituído no espelho de ponto por {local:%d/%m/%Y %H:%M}.'
+            fora_da_conta = set()  # batidas do relógio que saem da conta além da original
+            if evento is not None and evento.ajuste_id:
+                antigo = _ajuste_para_trocar(funcionario, evento)
+                marcacao_original_id = antigo.marcacao_original_id
+                fora_da_conta.update(antigo.marcacoes_absorvidas.values_list('id', flat=True))
+                remover_ajuste(antigo, analista, substituido)
+            for absorvida in operacao.absorvidas:
+                if absorvida.ajuste_id:
+                    antigo = _ajuste_para_trocar(funcionario, absorvida)
+                    fora_da_conta.add(antigo.marcacao_original_id)
+                    fora_da_conta.update(antigo.marcacoes_absorvidas.values_list('id', flat=True))
+                    remover_ajuste(antigo, analista, substituido)
+                else:
+                    fora_da_conta.add(absorvida.marcacao_id)
+            novo = AjustePonto.objects.create(
+                funcionario=funcionario, data=local.date(), tipo_evento=operacao.tipo,
                 horario_ajustado=local.time().replace(second=0, microsecond=0),
                 marcacao_original_id=marcacao_original_id, motivo=motivo,
                 # Lançado pelo RH/DP (ou já aprovado por ele): sai aprovado (igual ao lápis).
                 usuario=usuario, status='aprovado', solicitado_por=usuario,
                 analisado_por=analista, analisado_em=agora,
             )
+            novo.marcacoes_absorvidas.set(fora_da_conta - {None, marcacao_original_id})

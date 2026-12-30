@@ -89,6 +89,8 @@ def _observacao(dia):
         partes.append(f"Abono {_horas(dia['abono_horas_segundos'])}")
     if dia.get('troca'):
         partes.append(f"Compensa em {dia['troca'].data_compensacao:%d/%m}")
+    if dia.get('compensacao_extras'):
+        partes.append(f"Compensado com extras ({_horas(dia['compensacao_extras']['segundos'])})")
     for compensa in dia.get('compensa', []):
         partes.append(f"Paga horas de {compensa['troca'].data_falta:%d/%m} ({_horas(compensa['segundos']) or '00:00'})")
     if dia['marcacao_impar']:

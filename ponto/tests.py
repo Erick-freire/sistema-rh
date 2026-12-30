@@ -3707,8 +3707,83 @@ class EdicaoEspelhoTests(TestCase):
         _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '10:00', '10:15', '12:00', '13:00', '17:00')
         return self._ajuste(time(18, 0))
 
-    def test_nao_lanca_horario_que_ja_existe_em_a_mais(self):
+    def _horarios_da_segunda(self):
+        return [horario[3:] for horario in self._batidas_da_segunda()]
+
+    def test_rh_traz_lancamento_manual_de_a_mais_para_a_caixa(self):
+        antigo = self._dia_cheio()
+        dados = self._form()
+        dados['b_20260803_5'] = '18:00'  # era 17:00 do relógio
+
+        self._salvar(dados)
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '10:00', '10:15', '12:00', '13:00', '18:00'])
+        antigo.refresh_from_db()
+        self.assertEqual(antigo.status, 'rejeitado')
+        self.assertIn('Substituído no espelho', antigo.observacao_rh)
+
+    def test_rh_traz_batida_do_relogio_de_a_mais_para_a_caixa(self):
+        marcacoes = _bater_ponto(
+            self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '10:00', '10:15', '12:00', '13:00', '15:30', '15:32',
+        )
+        dados = self._form()
+        dados['b_20260803_5'] = '15:32'
+
+        self._salvar(dados)
+
+        alinhadas = ['08:00', '10:00', '10:15', '12:00', '13:00', '15:32']
+        self.assertEqual(self._horarios_da_segunda(), alinhadas)
+        ajuste = AjustePonto.objects.get()
+        self.assertEqual(ajuste.marcacao_original, marcacoes[5])
+        self.assertEqual(list(ajuste.marcacoes_absorvidas.all()), [marcacoes[6]])
+        self.assertEqual(MarcacaoRelogio.objects.filter(funcionario=self.funcionario).count(), 7)  # nada se perde
+
+        # Corrigir a mesma caixa de novo não traz de volta a batida das 15:32.
+        dados = self._form()
+        dados['b_20260803_5'] = '15:40'
+        self._salvar(dados)
+        self.assertEqual(self._horarios_da_segunda(), alinhadas[:5] + ['15:40'])
+
+        # Desfeito o ajuste, voltam as duas batidas do relógio.
+        dados = self._form()
+        dados['b_20260803_5'] = ''
+        self._salvar(dados)
+        self.assertEqual(self._horarios_da_segunda(), alinhadas[:5] + ['15:30', '15:32'])
+
+    def test_rh_puxa_a_linha_inteira_para_tirar_batida_do_meio(self):
+        _bater_ponto(
+            self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '08:02', '10:00', '10:15', '12:00', '13:00', '17:55',
+        )
+        dados = self._form()
+        for indice, horario in enumerate(['10:00', '10:15', '12:00', '13:00', '17:55'], start=1):
+            dados[f'b_20260803_{indice}'] = horario
+
+        self._salvar(dados)
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '10:00', '10:15', '12:00', '13:00', '17:55'])
+
+    def test_traz_de_a_mais_um_ajuste_que_corrigia_batida_do_relogio(self):
+        marcacoes = _bater_ponto(
+            self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '10:00', '10:15', '12:00', '13:00', '17:00', '17:30',
+        )
+        self._ajuste(time(18, 0), marcacao_original=marcacoes[6])
+        dados = self._form()
+        dados['b_20260803_5'] = '18:00'
+
+        self._salvar(dados)
+
+        # A das 17:30, já corrigida, não volta para a conta.
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '10:00', '10:15', '12:00', '13:00', '18:00'])
+
+    def test_gestor_nao_traz_batida_de_a_mais(self):
         self._dia_cheio()
+        gestor = Funcionario.objects.create(
+            nome='Gil', matricula='9982', cargo='Gerente', setor=self.funcionario.setor, cpf='22200000004',
+        )
+        Setor.objects.filter(id=self.funcionario.setor_id).update(gestor=gestor)
+        user = User.objects.create_user(username='gilamais', password='senha123')
+        Usuario.objects.create(user=user, funcionario=gestor, papel='gestor')
+        self.client.login(username='gilamais', password='senha123')
         dados = self._form()
         dados['b_20260803_5'] = '18:00'
 
