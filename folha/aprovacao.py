@@ -243,7 +243,8 @@ def _aplicar_batida(alteracao, user):
         if edicao_espelho.ja_existe_batida(funcionario, momento, marcacoes, ajustes):
             raise NaoAplicavel(edicao_espelho.mensagem_horario_repetido(momento))
     edicao_espelho.gravar_batidas(
-        funcionario, [edicao_espelho.Operacao(dados['acao'], evento, dados['tipo_evento'], momento)],
+        funcionario,
+        [edicao_espelho.Operacao(dados['acao'], evento, dados['tipo_evento'], momento, alteracao.data_inicio)],
         alteracao.solicitado_por, alteracao.motivo, aprovado_por=user,
     )
 

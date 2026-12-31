@@ -30,6 +30,8 @@ urlpatterns = [
     path('calculo/<int:funcionario_id>/salvar/', views.salvar_espelho_view, name='salvar_espelho'),
     path('calculo/setor/<int:setor_id>/salvar/', views.salvar_espelho_setor_view, name='salvar_espelho_setor'),
     path('calculo/ajuste/<int:ajuste_id>/excluir/', views.excluir_ajuste_view, name='excluir_ajuste'),
+    path('calculo/batida/<int:marcacao_id>/<str:data>/excluir/', views.excluir_batida_view, name='excluir_batida'),
+    path('calculo/batida-excluida/<int:exclusao_id>/restaurar/', views.restaurar_batida_view, name='restaurar_batida'),
     path('calculo/<int:funcionario_id>/troca-de-dia/', views.lancar_troca_de_dia_view, name='lancar_troca_de_dia'),
     path('trocas-de-dia/<int:troca_id>/excluir/', views.excluir_troca_de_dia_view, name='excluir_troca_de_dia'),
     # TEMPORÁRIO (30/12/2026), ver compensar_extras.py

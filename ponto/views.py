@@ -8,7 +8,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import ProtectedError
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -33,7 +33,7 @@ from .forms import (
     SolicitarAjusteForm, TrocaDeDiaForm, periodo_longo_demais,
 )
 from .models import (
-    AjustePonto, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia, MarcacaoRelogio, TrocaDeDia,
+    AjustePonto, BatidaExcluida, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia, MarcacaoRelogio, TrocaDeDia,
 )
 from .utils import intervalo_do_dia
 
@@ -544,7 +544,9 @@ def listar_calculo_view(request):
             alteracao.quem = _nome_de_quem_lancou(alteracao.solicitado_por)
         extras = _situacao_das_caixas(request, funcionario, alteracoes_pendentes)
         meses_fechados = _meses_fechados(data_inicio, data_fim)
+        excluidas = edicao_espelho.batidas_excluidas(funcionario, data_inicio, data_fim)
         for dia in resultado['dias']:
+            dia['excluidas'] = excluidas.get(dia['data'], [])
             dia['mes_fechado'] = dia['data'].replace(day=1) in meses_fechados
             dia['celulas'] = edicao_espelho.celulas_do_dia(
                 dia, digitados, mes_fechado=dia['mes_fechado'], **extras,
@@ -743,13 +745,80 @@ def excluir_ajuste_view(request, ajuste_id):
                 'Só vale depois da aprovação.',
             )
         return redirect(voltar)
-    aprovacao.superar(ajuste.funcionario, [edicao_espelho.chave_da_caixa(operacao.evento, dia, None)], request.user)
-    edicao_espelho.remover_ajuste(ajuste, request.user)
+    with transaction.atomic():
+        aprovacao.salvar_batidas(request.user, ajuste.funcionario, [operacao])
     messages.success(
         request,
         f'Lançamento das {ajuste.horario_ajustado:%H:%M} de {ajuste.data:%d/%m/%Y} excluído do ponto de {ajuste.funcionario.nome}.',
     )
     return redirect(voltar)
+
+
+@login_required
+@papel_required('rh', 'dp', 'gestor')
+@require_POST
+def excluir_batida_view(request, marcacao_id, data):
+    """
+    Lixeira de uma batida do relógio em "a mais", que não tem caixa para apagar.
+    `data` é a linha do espelho. A do gestor espera o RH, como no Salvar.
+    """
+    marcacao = get_object_or_404(MarcacaoRelogio, id=marcacao_id, funcionario__in=_funcionarios_permitidos(request))
+    funcionario = marcacao.funcionario
+    espelho = f"{reverse('ponto:listar_calculo')}?funcionario={funcionario.id}"
+    bloqueio = _bloqueio_se_nao_altera(request, funcionario, espelho)
+    if bloqueio:
+        return bloqueio
+    try:
+        dia = date.fromisoformat(data)
+    except ValueError:
+        raise Http404
+    fechado = edicao_espelho.bloqueio_de_mes_fechado(dia)
+    if fechado:
+        messages.error(request, fechado)
+        return _voltar_para(request, espelho)
+    eventos = calcular_periodo(funcionario, dia, dia)['dias'][0]['marcacoes']
+    evento = next((evento for evento in eventos if evento.marcacao_id == marcacao.id), None)
+    if evento is None:
+        messages.error(request, 'Esta batida não está mais neste dia do espelho. Confira e tente de novo.')
+        return _voltar_para(request, espelho)
+    with transaction.atomic():
+        aprovacao.salvar_batidas(request.user, funcionario, [edicao_espelho.Operacao('remover', evento, None, None, dia)])
+    batida = f'a batida das {timezone.localtime(marcacao.momento):%H:%M} de {dia:%d/%m/%Y}'
+    if aprovacao.precisa_do_rh(request.user):
+        messages.success(request, f'Pedido para excluir {batida} enviado ao RH. Só vale depois da aprovação.')
+    else:
+        messages.success(request, f'Você excluiu {batida} do ponto de {funcionario.nome}.')
+    return _voltar_para(request, espelho)
+
+
+@login_required
+@papel_required('rh', 'dp')
+@require_POST
+def restaurar_batida_view(request, exclusao_id):
+    """Só DP/RH: a batida do relógio excluída no espelho volta a contar."""
+    exclusao = get_object_or_404(
+        BatidaExcluida.objects.select_related('marcacao__funcionario'),
+        id=exclusao_id, marcacao__funcionario__in=_funcionarios_permitidos(request),
+    )
+    marcacao = exclusao.marcacao
+    funcionario = marcacao.funcionario
+    espelho = f"{reverse('ponto:listar_calculo')}?funcionario={funcionario.id}"
+    bloqueio = _bloqueio_se_nao_altera(request, funcionario, espelho)
+    if bloqueio:
+        return bloqueio
+    fechado = edicao_espelho.bloqueio_de_mes_fechado(exclusao.data)
+    if fechado:
+        messages.error(request, fechado)
+    elif edicao_espelho.ja_existe_batida(funcionario, marcacao.momento):
+        messages.error(request, edicao_espelho.mensagem_horario_repetido(marcacao.momento))
+    else:
+        exclusao.delete()
+        messages.success(
+            request,
+            f'A batida das {timezone.localtime(marcacao.momento):%H:%M} de {exclusao.data:%d/%m/%Y} '
+            f'voltou para o ponto de {funcionario.nome}.',
+        )
+    return _voltar_para(request, espelho)
 
 
 def _chave_digitados_setor(setor):
@@ -859,6 +928,7 @@ def _espelho_de_varios_no_dia(request, pessoas, dia, chave_digitados):
     for funcionario in pessoas:
         extras = _situacao_das_caixas(request, funcionario, aprovacao.pendentes_do_periodo(funcionario, dia, dia))
         resultado_dia = calcular_periodo(funcionario, dia, dia)['dias'][0]
+        resultado_dia['excluidas'] = edicao_espelho.batidas_excluidas(funcionario, dia, dia).get(dia, [])
         texto, cor, _ = situacao_do_dia(resultado_dia, hoje)
         if resultado_dia['dia_falta']:
             texto = 'Dia falta'

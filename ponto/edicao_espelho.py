@@ -18,15 +18,19 @@ O que cada alteração faz:
 - batida do relógio com outro horário: correção (`marcacao_original` = ela);
 - ajuste manual com outro horário: o ajuste antigo fica "rejeitado" com a
   observação de que foi substituído e entra um novo no lugar (nada é apagado);
-- ajuste manual apagado: fica "rejeitado" ("removido no espelho"); se ele
-  corrigia uma batida do relógio, ela volta a valer;
-- batida do relógio apagada: recusado -- não há como desconsiderar batida do
-  relógio, só corrigir o horário.
+- caixa apagada (31/12/2026): a batida sai da conta e nada entra no lugar. A do
+  relógio ganha uma `BatidaExcluida` (continua gravada e o RH/DP pode
+  restaurar); o ajuste manual fica "rejeitado" ("removido no espelho") e as
+  batidas do relógio que ele corrigia são excluídas junto, senão o horário
+  antigo reapareceria na caixa.
+
+As batidas que sobram continuam pareadas em ordem de horário: apagar as duas do
+meio de 13:00/16:30/16:50/17:00 deixa 13:00 e 17:00 no mesmo par.
 
 Horário repetido: não se lança à mão um horário (data e minuto) em que a pessoa
 já tem uma batida valendo (`ja_existe_batida`). Vale também para o lápis e para
 a aprovação de pedido do colaborador. Ajuste manual que ficou em "a mais" (além
-do 3º par, sem caixa) é excluído pela lixeira (`remover_ajuste`).
+do 3º par, sem caixa) é excluído pela lixeira, assim como a batida do relógio.
 
 Exceção (30/12/2026, só RH/DP): digitar numa caixa o horário de uma batida que
 está em "a mais" no mesmo dia traz essa batida para a caixa. Ela passa a contar
@@ -55,7 +59,7 @@ from django.utils import timezone
 
 from .calculos import MAX_PARES_EXIBIDOS, calcular_periodo
 from .forms import MENSAGEM_PERIODO_LONGO, periodo_longo_demais
-from .models import AjustePonto, MarcacaoRelogio
+from .models import AjustePonto, BatidaExcluida, MarcacaoRelogio
 from .turnos import DURACAO_MAXIMA_TURNO
 
 
@@ -222,6 +226,28 @@ def remover_ajuste(ajuste, usuario, observacao='Removido no espelho de ponto.'):
     ajuste.save(update_fields=['status', 'observacao_rh', 'analisado_por', 'analisado_em'])
 
 
+def batidas_excluidas(funcionario, inicio, fim):
+    """
+    {dia do espelho: [BatidaExcluida]} do período, para mostrar e restaurar. A que
+    depois foi corrigida por um ajuste valendo não entra: restaurar não a traria de volta.
+    """
+    absorvidas = AjustePonto.marcacoes_absorvidas.through.objects.filter(
+        ajusteponto__funcionario=funcionario, ajusteponto__status='aprovado',
+    ).values('marcacaorelogio_id')
+    corrigidas = AjustePonto.objects.filter(
+        funcionario=funcionario, status='aprovado', marcacao_original__isnull=False,
+    ).values('marcacao_original_id')
+    por_dia = {}
+    for exclusao in (
+        BatidaExcluida.objects
+        .filter(marcacao__funcionario=funcionario, data__gte=inicio, data__lte=fim)
+        .exclude(marcacao__in=absorvidas).exclude(marcacao__in=corrigidas)
+        .select_related('marcacao').order_by('marcacao__momento')
+    ):
+        por_dia.setdefault(exclusao.data, []).append(exclusao)
+    return por_dia
+
+
 def eventos_das_celulas(dia):
     """As 6 caixas da linha (Ent.1..Saí.3), na ordem; None onde não há batida."""
     eventos = [evento for par in dia['pares'][:MAX_PARES_EXIBIDOS] for evento in par]
@@ -303,12 +329,7 @@ def _conferir_dia(dia, dados):
             continue
 
         if not valor:
-            if evento.marcacao_id:
-                erros.append(
-                    f'{rotulo}: a batida do relógio das {original} não pode ser apagada. Digite o horário correto no lugar.'
-                )
-            else:
-                operacoes.append(Operacao('remover', evento, None, None, data, indice))
+            operacoes.append(Operacao('remover', evento, None, None, data, indice))
             continue
 
         horario = ler_horario(valor)
@@ -370,6 +391,7 @@ def gravar_batidas(funcionario, operacoes, usuario, motivo='', aprovado_por=None
     """
     Grava as operações de `conferir_batidas`. Chame dentro de uma transação.
     `aprovado_por`: o RH/DP que aprovou, quando `usuario` é o gestor que pediu.
+    'remover' precisa do `dia` da operação: é a linha do espelho da batida excluída.
     """
     analista = aprovado_por or usuario
     motivo = (motivo or '').strip() or MOTIVO_PADRAO
@@ -378,7 +400,15 @@ def gravar_batidas(funcionario, operacoes, usuario, motivo='', aprovado_por=None
         evento = operacao.evento
         marcacao_original_id = evento.marcacao_id if evento else None
         if operacao.acao == 'remover':
-            remover_ajuste(_ajuste_para_trocar(funcionario, evento), analista)
+            excluidas = {marcacao_original_id}
+            if evento.ajuste_id:
+                antigo = _ajuste_para_trocar(funcionario, evento)
+                excluidas = {antigo.marcacao_original_id, *antigo.marcacoes_absorvidas.values_list('id', flat=True)}
+                remover_ajuste(antigo, analista)
+            for marcacao_id in excluidas - {None}:
+                BatidaExcluida.objects.get_or_create(marcacao_id=marcacao_id, defaults={
+                    'data': operacao.dia, 'motivo': motivo, 'solicitado_por': usuario, 'aprovado_por': analista,
+                })
         else:
             local = timezone.localtime(operacao.momento)
             substituido = f'Substituído no espelho de ponto por {local:%d/%m/%Y %H:%M}.'

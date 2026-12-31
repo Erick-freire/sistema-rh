@@ -69,7 +69,7 @@ from typing import Optional
 from django.db.models import Q
 from django.utils import timezone
 
-from .models import AjustePonto, CompensacaoComExtras, Feriado, FuncionarioJornada, MarcacaoRelogio, TrocaDeDia
+from .models import AjustePonto, BatidaExcluida, CompensacaoComExtras, Feriado, FuncionarioJornada, MarcacaoRelogio, TrocaDeDia
 from .turnos import agrupar_batidas_em_turnos, em_hora_noturna, segundos_noturnos, turno_previsto_do_dia
 from .utils import intervalo_do_dia
 
@@ -407,6 +407,12 @@ def _eventos_por_data(funcionario, data_inicio, data_fim, info=None):
             marcacaorelogio__momento__gte=inicio_busca, marcacaorelogio__momento__lt=fim_busca,
         )
         .values_list('marcacaorelogio_id', flat=True)
+    )
+    # Excluídas no espelho: saem da conta sem nada no lugar.
+    ids_corrigidos.update(
+        BatidaExcluida.objects
+        .filter(marcacao__funcionario=funcionario, marcacao__momento__gte=inicio_busca, marcacao__momento__lt=fim_busca)
+        .values_list('marcacao_id', flat=True)
     )
 
     reais = (

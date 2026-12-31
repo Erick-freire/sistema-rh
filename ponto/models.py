@@ -271,10 +271,10 @@ class AjustePonto(models.Model):
 
     @classmethod
     def alguma_corrigida(cls, marcacoes):
-        """Se alguma destas batidas do relógio (ids) já saiu da conta por um ajuste que está valendo."""
+        """Se alguma destas batidas do relógio (ids) já saiu da conta: por um ajuste que está valendo ou excluída."""
         return cls.objects.filter(status='aprovado').filter(
             models.Q(marcacao_original__in=marcacoes) | models.Q(marcacoes_absorvidas__in=marcacoes),
-        ).exists()
+        ).exists() or BatidaExcluida.objects.filter(marcacao__in=marcacoes).exists()
 
     @classmethod
     def para_analisar(cls, usuario):
@@ -291,6 +291,33 @@ class AjustePonto(models.Model):
         if usuario.papel == 'gestor':
             filtro |= models.Q(status='pendente', funcionario__in=usuario.equipe())
         return cls.objects.filter(filtro)
+
+
+class BatidaExcluida(models.Model):
+    """
+    Batida do relógio excluída no espelho de ponto (31/12/2026): sai da conta sem
+    outra no lugar. A MarcacaoRelogio continua gravada; restaurar = apagar este
+    registro. `data` é a linha do espelho em que ela estava (a saída da madrugada
+    pertence ao turno da véspera).
+    """
+    marcacao = models.OneToOneField(MarcacaoRelogio, on_delete=models.CASCADE, related_name='exclusao')
+    data = models.DateField()
+    motivo = models.TextField(blank=True)
+    solicitado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+        help_text='Quem excluiu no espelho: o RH/DP ou o gestor.',
+    )
+    aprovado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+        help_text='O RH/DP que excluiu ou aprovou a exclusão pedida pelo gestor.',
+    )
+    criado_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-data', '-criado_em']
+
+    def __str__(self):
+        return f'{self.marcacao} (excluída)'
 
 
 class Horario(models.Model):

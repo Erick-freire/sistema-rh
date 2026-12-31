@@ -23,7 +23,7 @@ from .controlid_client import (
     usa_pis as USA_PIS,  # a original: `setUpModule` substitui a do módulo
 )
 from .models import (
-    AjustePonto, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia,
+    AjustePonto, BatidaExcluida, Equipamento, Feriado, FuncionarioJornada, Horario, HorarioDia,
     MarcacaoRelogio, SincronizacaoFuncionario, TrocaDeDia,
 )
 from .services import (
@@ -3623,15 +3623,154 @@ class EdicaoEspelhoTests(TestCase):
 
         self.assertEqual(self._batidas_da_segunda(), ['03 23:00', '04 06:00'])
 
-    def test_batida_do_relogio_nao_pode_ser_apagada(self):
-        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+    # ---------- batida do relógio excluída (31/12/2026) ----------
+
+    def _apagar(self, *indices, **outras):
         dados = self._form()
-        dados['b_20260803_1'] = ''
+        dados.update({f'b_20260803_{indice}': '' for indice in indices})
+        dados.update(outras)
+        return self._salvar(dados)
 
-        resposta = self._salvar(dados)
+    def _login_do_gestor(self):
+        gestor = Funcionario.objects.create(
+            nome='Gil', matricula='9983', cargo='Gerente', setor=self.funcionario.setor, cpf='22200000005',
+        )
+        Setor.objects.filter(id=self.funcionario.setor_id).update(gestor=gestor)
+        user = User.objects.create_user(username='gilapaga', password='senha123')
+        Usuario.objects.create(user=user, funcionario=gestor, papel='gestor')
+        self.client.login(username='gilapaga', password='senha123')
 
-        self.assertFalse(AjustePonto.objects.exists())
-        self.assertTrue(any('não pode ser apagada' in m for m in self._mensagens(resposta)))
+    def test_apaga_batidas_do_relogio_e_as_que_sobram_formam_o_par(self):
+        marcacoes = _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '13:00', '16:30', '16:50', '17:00')
+
+        resposta = self._apagar(1, 2, motivo='Bateu errado')
+
+        self.assertIn('2 alterações de batida salvas', self._mensagens(resposta)[0])
+        self.assertEqual(self._horarios_da_segunda(), ['13:00', '17:00'])
+        dia = calcular_periodo(self.funcionario, self.SEGUNDA, self.SEGUNDA)['dias'][0]
+        self.assertEqual(dia['segundos_trabalhados'], 4 * 3600)
+        self.assertEqual(MarcacaoRelogio.objects.filter(funcionario=self.funcionario).count(), 4)  # nada se perde
+        exclusao = BatidaExcluida.objects.get(marcacao=marcacoes[1])
+        self.assertEqual(
+            (exclusao.data, exclusao.motivo, exclusao.solicitado_por, exclusao.aprovado_por),
+            (self.SEGUNDA, 'Bateu errado', self.rh_user, self.rh_user),
+        )
+        self.assertContains(self.client.get(self.url_espelho), 'restaurar</button>', count=2)
+
+    def test_apagar_o_dia_inteiro_vira_dia_falta(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00', '13:00', '17:00')
+
+        self._apagar(0, 1, 2, 3)
+
+        dia = calcular_periodo(self.funcionario, self.SEGUNDA, self.SEGUNDA)['dias'][0]
+        self.assertEqual((dia['marcacoes'], dia['dia_falta']), ([], True))
+
+    def test_apaga_corrige_e_lanca_no_mesmo_salvar(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00', '12:05')
+
+        self._apagar(2, b_20260803_0='07:50', b_20260803_3='17:00')
+
+        self.assertEqual(self._horarios_da_segunda(), ['07:50', '12:00', '17:00'])
+
+    def test_apagar_correcao_nao_traz_o_horario_antigo_de_volta(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+        self._apagar(b_20260803_1='12:10')
+
+        self._apagar(1)
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00'])
+
+    def test_horario_de_batida_excluida_pode_ser_digitado_de_novo(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+        self._apagar(1)
+
+        self._apagar(b_20260803_1='12:00')
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '12:00'])
+        # Restaurar agora contaria as 12:00 duas vezes.
+        resposta = self.client.post(reverse('ponto:restaurar_batida', args=[BatidaExcluida.objects.get().id]))
+        self.assertIn('Já existe uma batida às 12:00', self._mensagens(resposta)[-1])
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '12:00'])
+
+    def test_restaura_batida_excluida(self):
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+        self._apagar(1)
+
+        self.client.post(reverse('ponto:restaurar_batida', args=[BatidaExcluida.objects.get().id]))
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '12:00'])
+        self.assertFalse(BatidaExcluida.objects.exists())
+
+    def test_saida_da_madrugada_excluida_fica_na_linha_do_turno(self):
+        self._jornada_noturna()
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '17:00')
+        _bater_ponto(self.funcionario, self.equipamento, self.TERCA, '06:02')
+
+        self._apagar(1)
+
+        self.assertEqual(self._horarios_da_segunda(), ['17:00'])
+        self.assertEqual(BatidaExcluida.objects.get().data, self.SEGUNDA)
+
+    def test_exclui_batida_do_relogio_que_esta_em_a_mais(self):
+        marcacao = _bater_ponto(
+            self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '10:00', '10:15', '12:00', '13:00', '17:00', '17:01',
+        )[6]
+        url = reverse('ponto:excluir_batida', args=[marcacao.id, '2026-08-03'])
+        self.assertContains(self.client.get(self.url_espelho), url)
+
+        self.client.post(url, {'proxima': self.url_espelho})
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '10:00', '10:15', '12:00', '13:00', '17:00'])
+        self.assertNotContains(self.client.get(self.url_espelho), url)
+
+    def test_mes_fechado_nao_exclui_nem_restaura(self):
+        from folha.models import Fechamento
+
+        marcacoes = _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00')
+        dados = {**self._form(), 'b_20260803_0': ''}
+        self._apagar(1)
+        exclusao = BatidaExcluida.objects.get()
+        Fechamento.objects.create(competencia=date(2026, 8, 1), status='fechado')
+
+        self._salvar({**dados, 'o_20260803_1': '', 'b_20260803_1': ''})
+        self.client.post(reverse('ponto:excluir_batida', args=[marcacoes[0].id, '2026-08-03']))
+        self.client.post(reverse('ponto:restaurar_batida', args=[exclusao.id]))
+
+        self.assertEqual(list(BatidaExcluida.objects.all()), [exclusao])
+
+    def test_exclusao_do_gestor_espera_o_rh(self):
+        from folha import aprovacao
+        from folha.models import AlteracaoGestor
+
+        _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00', '12:00', '12:05')
+        self._login_do_gestor()
+
+        self._apagar(2)
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '12:00', '12:05'])
+        pedido = AlteracaoGestor.objects.get()
+        self.assertEqual((pedido.valor_anterior, pedido.valor_novo), ('12:05', 'excluir'))
+
+        aprovacao.aprovar(pedido.id, self.rh_user)
+
+        self.assertEqual(self._horarios_da_segunda(), ['08:00', '12:00'])
+        exclusao = BatidaExcluida.objects.get()
+        self.assertEqual((exclusao.data, exclusao.aprovado_por), (self.SEGUNDA, self.rh_user))
+        self.assertEqual(exclusao.solicitado_por.username, 'gilapaga')
+        # Restaurar é do RH.
+        self.assertNotContains(self.client.get(self.url_espelho), 'restaurar</button>')
+        self.client.post(reverse('ponto:restaurar_batida', args=[exclusao.id]))
+        self.assertTrue(BatidaExcluida.objects.exists())
+
+    def test_gestor_nao_exclui_batida_fora_da_equipe(self):
+        marcacao = _bater_ponto(self.funcionario, self.equipamento, self.SEGUNDA, '08:00')[0]
+        self._login_do_gestor()
+        Funcionario.objects.filter(id=self.funcionario.id).update(setor=Setor.objects.create(nome='Outro'))
+
+        resposta = self.client.post(reverse('ponto:excluir_batida', args=[marcacao.id, '2026-08-03']))
+
+        self.assertEqual(resposta.status_code, 404)
+        self.assertFalse(BatidaExcluida.objects.exists())
 
     def test_ajuste_manual_alterado_e_substituido_e_apagado_e_removido(self):
         dados = self._form()
@@ -3744,10 +3883,13 @@ class EdicaoEspelhoTests(TestCase):
         self._salvar(dados)
         self.assertEqual(self._horarios_da_segunda(), alinhadas[:5] + ['15:40'])
 
-        # Desfeito o ajuste, voltam as duas batidas do relógio.
+        # Apagada a caixa, as duas batidas do relógio ficam excluídas (31/12/2026) e podem ser restauradas.
         dados = self._form()
         dados['b_20260803_5'] = ''
         self._salvar(dados)
+        self.assertEqual(self._horarios_da_segunda(), alinhadas[:5])
+        for exclusao in BatidaExcluida.objects.all():
+            self.client.post(reverse('ponto:restaurar_batida', args=[exclusao.id]))
         self.assertEqual(self._horarios_da_segunda(), alinhadas[:5] + ['15:30', '15:32'])
 
     def test_rh_puxa_a_linha_inteira_para_tirar_batida_do_meio(self):
@@ -3884,6 +4026,17 @@ class EdicaoEspelhoSetorTests(TestCase):
         tela = self.client.get(self.url_tela)
         self.assertContains(tela, f'name="f{self.beto.id}_b_20260803_0" value="abc"')
         self.assertContains(tela, f'name="f{self.ana.id}_b_20260803_0" value="08:00"')
+
+    def test_apaga_batida_do_relogio_no_espelho_do_setor(self):
+        _bater_ponto(self.ana, self.equipamento, self.SEGUNDA, '08:00', '12:00', '12:01')
+        dados = self._form()
+        dados[f'f{self.ana.id}_b_20260803_2'] = ''
+
+        self._salvar(dados)
+
+        exclusao = BatidaExcluida.objects.get()
+        self.assertContains(self.client.get(self.url_tela), reverse('ponto:restaurar_batida', args=[exclusao.id]))
+        self.assertEqual(len(calcular_periodo(self.ana, self.SEGUNDA, self.SEGUNDA)['dias'][0]['marcacoes']), 2)
 
     def test_caixas_ficam_fora_do_form_ligadas_pelo_atributo_form(self):
         tela = self.client.get(self.url_tela)

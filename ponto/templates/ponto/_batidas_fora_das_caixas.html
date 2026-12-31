@@ -1,0 +1,18 @@
+{% comment %}
+Embaixo da última caixa do dia: as batidas "a mais" (além do 3º par) e as do
+relógio que foram excluídas no espelho. Os botões usam o form `excluir-ajuste-form`
+da tela. Espera `dia`, `funcionario`, `pode_alterar`, `mes_fechado`, `ajustes_do_rh` e `depende_do_rh`.
+{% endcomment %}
+{% load rh_icons %}
+{% if dia.batidas_a_mais %}
+<div class="batidas-a-mais" title="Batidas além do 3º par: entram na conta do dia. Exclua pela lixeira ou corrija a do relógio pelo lápis.{% if not depende_do_rh %} Para trazer uma delas para as caixas, digite o horário dela na caixa.{% endif %}">
+    a mais:{% for extra in dia.batidas_a_mais %}
+    <span class="celula-ponto">{{ extra.momento|time:'H:i' }}{% if extra.manual %}*{% endif %}{% if pode_alterar and not mes_fechado and extra.ajuste_id not in ajustes_do_rh %}{% if extra.ajuste_id %}<button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_ajuste' extra.ajuste_id %}" class="ajuste-excluir" title="Excluir este lançamento" aria-label="Excluir o lançamento das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir o lançamento manual das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir lançamento">{% icon 'trash' %}</button>{% else %}<a class="ajuste-ponto-link" title="Corrigir esta batida" href="{% url 'ponto:ajustar_marcacao' funcionario.id dia.data|date:'Y-m-d' %}?tipo=saida&marcacao_original={{ extra.marcacao_id }}&voltar={{ request.get_full_path|urlencode }}">{% icon 'pen' %}</a><button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:excluir_batida' extra.marcacao_id dia.data|date:'Y-m-d' %}" class="ajuste-excluir" title="Excluir esta batida" aria-label="Excluir a batida das {{ extra.momento|time:'H:i' }}" data-confirmar="Excluir a batida do relógio das {{ extra.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}?" data-confirmar-titulo="Excluir batida">{% icon 'trash' %}</button>{% endif %}{% endif %}</span>{% endfor %}
+</div>
+{% endif %}
+{% if dia.excluidas %}
+<div class="batidas-a-mais batidas-a-mais--excluidas" title="Batidas do relógio excluídas no espelho: não entram na conta.">
+    excluídas:{% for exclusao in dia.excluidas %}
+    <span class="celula-ponto"><s>{{ exclusao.marcacao.momento|time:'H:i' }}</s>{% if pode_alterar and not mes_fechado and not depende_do_rh %} <button type="submit" form="excluir-ajuste-form" formaction="{% url 'ponto:restaurar_batida' exclusao.id %}" class="batida-restaurar" aria-label="Restaurar a batida das {{ exclusao.marcacao.momento|time:'H:i' }} de {{ dia.data|date:'d/m' }}">restaurar</button>{% endif %}</span>{% endfor %}
+</div>
+{% endif %}
